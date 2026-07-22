@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+dev-server*.log
+
+# Private user data and local backups
+private-data/
+user-data/
+*.budgetapp.json
