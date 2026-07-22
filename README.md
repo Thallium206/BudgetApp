@@ -8,6 +8,8 @@ Transactions, accounts, categories, tags, and classification history are stored 
 
 Use **Import/export → Private backup** to export all private data as one `.budgetapp.json` file. The same panel restores that file. Local source backups belong in `private-data/` or `user-data/`; both directories are ignored by Git.
 
+JSON, CSV, and XLSX exports share the same private-data bundle. CSV and XLSX include accounts, initial balances, transactions, categories, tags, classification memory, and balance checks. Their `Private data` view mirrors every JSON leaf so new backup fields remain exportable by default.
+
 The repository only contains a small anonymous demo dataset.
 
 ## Commands

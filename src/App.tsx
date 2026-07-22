@@ -29,17 +29,21 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { demoCategories, demoTransactions } from "./modules/demo/demoData";
 import {
   createUserDataBundle,
+  loadAccountBalanceChecks,
   loadBudgetTransactions,
   loadCategoryCatalog,
   loadClassificationMemory,
+  loadInitialAccountBalances,
   loadTagCatalog,
   loadTrackedAccounts,
   parseUserDataBundle,
   resetCategoryCatalog,
   resetClassificationMemory,
   saveBudgetTransactions,
+  saveAccountBalanceChecks,
   saveCategoryCatalog,
   saveClassificationMemory,
+  saveInitialAccountBalances,
   saveTagCatalog,
   saveTrackedAccounts,
   saveUserDataBundle,
@@ -53,14 +57,14 @@ import {
   type CategoryCustomFieldType,
   type SubcategoryDefinition,
 } from "./domain/budgetModel";
+import { buildDailyAccountBalanceTimeline } from "./domain/accountBalanceTimeline";
 import {
   budgetExportMimeTypes,
   createBudgetExportFileStem,
-  createBudgetTransactionsCsv,
-  createBudgetWorkbookXlsx,
+  createPrivateDataCsv,
+  createPrivateDataWorkbookXlsx,
 } from "./domain/exportFiles";
 import {
-  buildAccountBalances,
   buildBudgetManagementSummary,
   buildCategoryBalanceAlerts,
   buildExpenseReport,
@@ -134,14 +138,14 @@ interface TransactionTotals {
 
 interface GraphDailyPoint {
   active: boolean;
+  accountBalanceCents: number;
   categoryDetails: GraphDailyCategoryDetail[];
-  cumulativeNetCents: number;
   date: string;
+  dailyMovementCents: number;
   dayOfMonth: number;
   expenseCents: number;
   incomeCents: number;
   monthKey: string;
-  netCents: number;
   transactionDetails: GraphDailyTransactionDetail[];
   transactionCount: number;
 }
@@ -202,9 +206,9 @@ interface BudgetGraphReport {
   averageMonthlyNetCents: number;
   categoryRows: GraphCategoryMonthRow[];
   dailyPoints: GraphDailyPoint[];
-  maxCumulativeNetAbsCents: number;
+  maxAccountBalanceAbsCents: number;
   maxDailyExpenseCents: number;
-  maxDailyNetAbsCents: number;
+  maxDailyMovementAbsCents: number;
   monthKeys: string[];
   monthSummaries: GraphMonthSummary[];
   totalExpenseCents: number;
@@ -274,6 +278,7 @@ interface AccountSettingsRow {
   balanceCents: number;
   expenseCents: number;
   incomeCents: number;
+  initialBalanceCents: number;
   lastTransactionDate?: string;
   transactionCount: number;
 }
@@ -405,8 +410,15 @@ export function App() {
   const [overviewTransactionSort, setOverviewTransactionSort] =
     useState<TransactionSort>(defaultTransactionSort);
   const [ledgerScrollRequest, setLedgerScrollRequest] = useState(0);
+  const [lockedGraphDate, setLockedGraphDate] = useState<string | undefined>();
   const [budgetTransactions, setBudgetTransactions] = useState<BudgetTransaction[]>(() =>
     loadBudgetTransactions(demoTransactions),
+  );
+  const [accountBalanceChecks, setAccountBalanceChecks] = useState<AccountBalanceCheck[]>(() =>
+    loadAccountBalanceChecks(),
+  );
+  const [initialAccountBalances, setInitialAccountBalances] = useState<Record<string, number>>(() =>
+    loadInitialAccountBalances(deriveInitialAccountBalances(accountBalanceChecks)),
   );
   const [trackedAccounts, setTrackedAccounts] = useState<string[]>(() =>
     loadTrackedAccounts(getAvailableOverviewAccounts(demoTransactions)),
@@ -456,9 +468,32 @@ export function App() {
         : overviewTransactions,
     [excludeTransfers, overviewTransactions],
   );
+  const graphSelectedAccountIds = useMemo(() => {
+    if (isNoFilterSelection(overviewFilters.accountIds)) {
+      return overviewFilters.accountIds;
+    }
+    return hasNarrowFilterSelection(overviewFilters.accountIds)
+      ? overviewFilters.accountIds
+      : overviewOptionScope.accountIds;
+  }, [overviewFilters.accountIds, overviewOptionScope.accountIds]);
+  const graphAccountTransactions = useMemo(
+    () => filterTransactionsBySelectedAccounts(budgetTransactions, graphSelectedAccountIds),
+    [budgetTransactions, graphSelectedAccountIds],
+  );
+  const graphInitialAccountBalances = useMemo(
+    () => filterInitialBalancesBySelectedAccounts(initialAccountBalances, graphSelectedAccountIds),
+    [graphSelectedAccountIds, initialAccountBalances],
+  );
   const graphReport = useMemo(
-    () => buildBudgetGraphReport(graphAnalysisTransactions, categories, overviewFilters),
-    [categories, graphAnalysisTransactions, overviewFilters],
+    () =>
+      buildBudgetGraphReport(
+        graphAccountTransactions,
+        graphAnalysisTransactions,
+        graphInitialAccountBalances,
+        categories,
+        overviewFilters,
+      ),
+    [categories, graphAccountTransactions, graphAnalysisTransactions, graphInitialAccountBalances, overviewFilters],
   );
   const graphCategoryReport = useMemo(
     () =>
@@ -509,14 +544,14 @@ export function App() {
     () =>
       buildTrackedAccountBalances(
         budgetTransactions,
-        [],
+        initialAccountBalances,
         trackedAccounts,
       ),
-    [budgetTransactions, trackedAccounts],
+    [budgetTransactions, initialAccountBalances, trackedAccounts],
   );
   const accountSettingsRows = useMemo(
-    () => buildAccountSettingsRows(budgetTransactions, trackedAccounts),
-    [budgetTransactions, trackedAccounts],
+    () => buildTrackedAccountBalances(budgetTransactions, initialAccountBalances, trackedAccounts),
+    [budgetTransactions, initialAccountBalances, trackedAccounts],
   );
   const categoryBalanceAlerts = useMemo(
     () => buildCategoryBalanceAlerts(budgetTransactions, categories),
@@ -547,6 +582,14 @@ export function App() {
   useEffect(() => {
     saveBudgetTransactions(budgetTransactions);
   }, [budgetTransactions]);
+
+  useEffect(() => {
+    saveAccountBalanceChecks(accountBalanceChecks);
+  }, [accountBalanceChecks]);
+
+  useEffect(() => {
+    saveInitialAccountBalances(initialAccountBalances);
+  }, [initialAccountBalances]);
 
   useEffect(() => {
     saveTrackedAccounts(trackedAccounts);
@@ -687,6 +730,10 @@ export function App() {
         left.localeCompare(right, "fr-BE"),
       ),
     );
+    setInitialAccountBalances((currentBalances) => ({
+      ...currentBalances,
+      [trimmedName]: 0,
+    }));
     setNewAccountName("");
   }
 
@@ -708,6 +755,10 @@ export function App() {
           : transaction,
       ),
     );
+    setInitialAccountBalances((currentBalances) => {
+      const { [accountId]: initialBalanceCents = 0, ...remainingBalances } = currentBalances;
+      return { ...remainingBalances, [trimmedName]: initialBalanceCents };
+    });
     setOverviewFilters((currentFilters) => ({
       ...currentFilters,
       accountIds: uniqueStringValues(
@@ -739,6 +790,13 @@ export function App() {
           ),
         ),
       }));
+      setInitialAccountBalances((currentBalances) => {
+        const { [accountId]: transferredBalanceCents = 0, ...remainingBalances } = currentBalances;
+        return {
+          ...remainingBalances,
+          [targetAccountId]: (remainingBalances[targetAccountId] ?? 0) + transferredBalanceCents,
+        };
+      });
     } else {
       setBudgetTransactions((currentTransactions) =>
         currentTransactions.filter((transaction) => transaction.accountId !== accountId),
@@ -749,11 +807,22 @@ export function App() {
           (currentAccountId) => currentAccountId !== accountId,
         ),
       }));
+      setInitialAccountBalances((currentBalances) => {
+        const { [accountId]: _deletedBalance, ...remainingBalances } = currentBalances;
+        return remainingBalances;
+      });
     }
 
     setTrackedAccounts((currentAccounts) =>
       currentAccounts.filter((currentAccountId) => currentAccountId !== accountId),
     );
+  }
+
+  function updateInitialAccountBalance(accountId: string, balanceCents: number) {
+    setInitialAccountBalances((currentBalances) => ({
+      ...currentBalances,
+      [accountId]: balanceCents,
+    }));
   }
 
   function updateClassification(id: string, nextClassification: TransactionClassification) {
@@ -867,8 +936,20 @@ export function App() {
     }));
   }
 
+  function createCurrentUserDataBundle() {
+    return createUserDataBundle({
+      accountBalanceChecks,
+      categories,
+      classificationMemory: importState.memoryEntries,
+      initialAccountBalances,
+      tags: manualTags,
+      trackedAccounts,
+      transactions: budgetTransactions,
+    });
+  }
+
   function exportTransactionsCsv() {
-    const csv = createBudgetTransactionsCsv(budgetTransactions, categories);
+    const csv = createPrivateDataCsv(createCurrentUserDataBundle());
     downloadBlob(
       `${createBudgetExportFileStem()}.csv`,
       new Blob([csv], { type: budgetExportMimeTypes.csv }),
@@ -876,7 +957,7 @@ export function App() {
   }
 
   function exportTransactionsXlsx() {
-    const workbookBytes = createBudgetWorkbookXlsx(budgetTransactions, categories);
+    const workbookBytes = createPrivateDataWorkbookXlsx(createCurrentUserDataBundle());
     downloadBlob(
       `${createBudgetExportFileStem()}.xlsx`,
       new Blob([copyBytesToArrayBuffer(workbookBytes)], { type: budgetExportMimeTypes.xlsx }),
@@ -884,13 +965,7 @@ export function App() {
   }
 
   function exportUserData() {
-    const bundle = createUserDataBundle({
-      categories,
-      classificationMemory: importState.memoryEntries,
-      tags: manualTags,
-      trackedAccounts,
-      transactions: budgetTransactions,
-    });
+    const bundle = createCurrentUserDataBundle();
     downloadBlob(
       `budgetapp-${new Date().toISOString().slice(0, 10)}.budgetapp.json`,
       new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" }),
@@ -905,8 +980,10 @@ export function App() {
     try {
       const bundle = parseUserDataBundle(await file.text());
       saveUserDataBundle(bundle);
+      setAccountBalanceChecks(bundle.accountBalanceChecks);
       setBudgetTransactions(bundle.transactions);
       setCategories(bundle.categories);
+      setInitialAccountBalances(bundle.initialAccountBalances);
       setTrackedAccounts(bundle.trackedAccounts);
       setManualTags(bundle.tags);
       setImportState((state) => ({
@@ -1186,6 +1263,7 @@ export function App() {
           categoryBalanceAlerts={overviewCategoryBalanceAlerts}
           categories={categories}
           excludeTransfers={excludeTransfers}
+          highlightedDate={lockedGraphDate}
           managementSummary={managementSummary}
           onAddTransaction={addBudgetTransaction}
           onChangeFilters={setOverviewFilters}
@@ -1216,7 +1294,9 @@ export function App() {
           excludeTransfers={excludeTransfers}
           filters={overviewFilters}
           graphReport={graphReport}
+          lockedDate={lockedGraphDate}
           onChangeFilters={setOverviewFilters}
+          onChangeLockedDate={setLockedGraphDate}
           onResetFilters={() => setOverviewFilters(createDefaultOverviewFilters())}
           onToggleExcludeTransfers={setExcludeTransfers}
           report={graphCategoryReport}
@@ -1252,6 +1332,7 @@ export function App() {
           onSelectCategory={setSelectedCategoryId}
           onUpdateCategory={updateCategory}
           onUpdateCustomField={updateCustomField}
+          onUpdateInitialBalance={updateInitialAccountBalance}
           onUpdateSubcategory={updateSubcategory}
           selectedCategoryId={selectedCategoryId}
           setCustomFieldDrafts={setCustomFieldDrafts}
@@ -1336,7 +1417,7 @@ function AccountBalanceStrip({
           </div>
           <small>
             {formatCount(balance.transactionCount, "mouvement")} ·{" "}
-            {balance.balancePeriodLabel ? `base ${balance.balancePeriodLabel}` : "cumul global"} · dernier{" "}
+            {balance.balancePeriodLabel ? `base ${balance.balancePeriodLabel}` : "historique complet"} · dernier{" "}
             {balance.lastTransactionDate ? formatDate(balance.lastTransactionDate) : "n/a"}
           </small>
         </button>
@@ -1350,6 +1431,7 @@ function OverviewView({
   categoryBalanceAlerts,
   categories,
   excludeTransfers,
+  highlightedDate,
   managementSummary,
   onAddTransaction,
   onChangeFilters,
@@ -1375,6 +1457,7 @@ function OverviewView({
   categoryBalanceAlerts: CategoryBalanceAlert[];
   categories: CategoryDefinition[];
   excludeTransfers: boolean;
+  highlightedDate?: string;
   managementSummary: BudgetManagementSummary;
   onAddTransaction: (nextTransaction: BudgetTransaction) => void;
   onChangeFilters: Dispatch<SetStateAction<OverviewFilters>>;
@@ -1512,6 +1595,7 @@ function OverviewView({
 
         <OverviewTransactionsSection
           categories={categories}
+          highlightedDate={highlightedDate}
           onlyExpenses={onlyExpenses}
           onAddTransaction={onAddTransaction}
           onChangeSearch={onChangeTransactionSearch}
@@ -1541,7 +1625,9 @@ function GraphsView({
   excludeTransfers,
   filters,
   graphReport,
+  lockedDate,
   onChangeFilters,
+  onChangeLockedDate,
   onResetFilters,
   onToggleExcludeTransfers,
   report,
@@ -1551,7 +1637,9 @@ function GraphsView({
   excludeTransfers: boolean;
   filters: OverviewFilters;
   graphReport: BudgetGraphReport;
+  lockedDate?: string;
   onChangeFilters: Dispatch<SetStateAction<OverviewFilters>>;
+  onChangeLockedDate: (date: string | undefined) => void;
   onResetFilters: () => void;
   onToggleExcludeTransfers: (nextValue: boolean) => void;
   report: ExpenseReport;
@@ -1565,7 +1653,7 @@ function GraphsView({
             onChange={(event) => onToggleExcludeTransfers(event.target.checked)}
             type="checkbox"
           />
-          <span>Exclure les transferts des graphes</span>
+          <span>Exclure les transferts des analyses par catégorie</span>
         </label>
       </div>
 
@@ -1580,7 +1668,7 @@ function GraphsView({
       />
 
       <div className="graph-metric-grid">
-        <MetricCard label="Cashflow net" value={formatAmount(graphReport.totalNetCents)} />
+        <MetricCard label="Mouvements nets" value={formatAmount(graphReport.totalNetCents)} />
         <MetricCard label="Moyenne mensuelle" value={formatAmount(graphReport.averageMonthlyNetCents)} />
         <MetricCard label="Moyenne/jour" value={formatAmount(graphReport.averageDailyNetCents)} />
         <MetricCard label="Transactions" value={formatNumber(graphReport.transactionCount)} />
@@ -1598,7 +1686,11 @@ function GraphsView({
           </span>
         </div>
 
-        <DailyExpenseTimeline report={graphReport} />
+        <DailyExpenseTimeline
+          lockedDate={lockedDate}
+          onChangeLockedDate={onChangeLockedDate}
+          report={graphReport}
+        />
       </section>
 
       <div className="graph-table-grid">
@@ -1609,9 +1701,17 @@ function GraphsView({
   );
 }
 
-function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
+function DailyExpenseTimeline({
+  lockedDate,
+  onChangeLockedDate,
+  report,
+}: {
+  lockedDate?: string;
+  onChangeLockedDate: (date: string | undefined) => void;
+  report: BudgetGraphReport;
+}) {
   const [hoveredPointDate, setHoveredPointDate] = useState<string | undefined>();
-  const [lockedDayOfMonth, setLockedDayOfMonth] = useState<number | undefined>();
+  const lockedDayOfMonth = lockedDate ? Number(lockedDate.slice(8, 10)) : undefined;
   const selectedPoint = useMemo(() => {
     const matchingPoint = report.dailyPoints.find((point) => point.date === hoveredPointDate);
     return matchingPoint ?? getDefaultGraphMonthPoint(report.dailyPoints);
@@ -1628,12 +1728,12 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
 
   useEffect(() => {
     if (
-      lockedDayOfMonth !== undefined &&
-      !report.dailyPoints.some((point) => point.dayOfMonth === lockedDayOfMonth)
+      lockedDate !== undefined &&
+      !report.dailyPoints.some((point) => point.date === lockedDate)
     ) {
-      setLockedDayOfMonth(undefined);
+      onChangeLockedDate(undefined);
     }
-  }, [lockedDayOfMonth, report.dailyPoints]);
+  }, [lockedDate, onChangeLockedDate, report.dailyPoints]);
 
   if (report.monthSummaries.length === 0) {
     return (
@@ -1645,8 +1745,12 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
 
   const dailyPointsByMonth = groupGraphDailyPointsByMonth(report.dailyPoints);
   const categorySeries = buildGraphExpenseCategorySeries(report.dailyPoints);
+  const detailedExpenseCents = categorySeries.reduce(
+    (total, series) => total + series.totalExpenseCents,
+    0,
+  );
   const graphScaleMaxCents = getSignedGraphScaleMaxCents(
-    Math.max(report.maxCumulativeNetAbsCents, report.maxDailyNetAbsCents),
+    Math.max(report.maxAccountBalanceAbsCents, report.maxDailyMovementAbsCents),
   );
   const graphScaleTicks = getSignedGraphScaleTicks(graphScaleMaxCents);
   const maxDayColumnCount = Math.max(
@@ -1677,7 +1781,7 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
   }
 
   function lockPoint(point: GraphDailyPoint) {
-    setLockedDayOfMonth(point.dayOfMonth);
+    onChangeLockedDate(point.date);
     setHoveredPointDate(point.date);
   }
 
@@ -1686,8 +1790,8 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
       <GraphSeriesLegend
         categorySeries={categorySeries}
         lockedDayOfMonth={lockedDayOfMonth}
-        onClearLockedDay={() => setLockedDayOfMonth(undefined)}
-        totalExpenseCents={report.totalExpenseCents}
+        onClearLockedDay={() => onChangeLockedDate(undefined)}
+        totalExpenseCents={detailedExpenseCents}
       />
       <div className="graph-scroll-shell" aria-label="Rythme mensuel du solde par mois">
         <div className="graph-timeline">
@@ -1700,10 +1804,10 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
               ...point,
               x: index * GRAPH_DAY_STEP_WIDTH + GRAPH_DAY_STEP_WIDTH / 2,
             }));
-            const cumulativePolylinePoints = chartPoints
+            const accountBalancePolylinePoints = chartPoints
               .map(
                 (point) =>
-                  `${point.x},${getSignedGraphLineY(point.cumulativeNetCents, graphScaleMaxCents)}`,
+                  `${point.x},${getSignedGraphLineY(point.accountBalanceCents, graphScaleMaxCents)}`,
               )
               .join(" ");
             const zeroY = getSignedGraphLineY(0, graphScaleMaxCents);
@@ -1718,9 +1822,12 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
                       {formatNumber(month.activeDayCount)}/{formatNumber(month.dayCount)} jours actifs
                     </span>
                   </div>
-                  <strong className={getSignedAmountToneClass(month.netCents)}>
-                    {formatAmount(month.netCents)}
-                  </strong>
+                  <div className="graph-month-total">
+                    <small>Mouvement net du mois</small>
+                    <strong className={getSignedAmountToneClass(month.netCents)}>
+                      {formatAmount(month.netCents)}
+                    </strong>
+                  </div>
                 </header>
 
                 <div
@@ -1799,7 +1906,7 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
                       })}
                     </div>
                     <svg
-                      aria-label={`Rythme net cumulé et cashflow quotidien pour ${formatMonthLabel(
+                      aria-label={`Solde des comptes et mouvements quotidiens pour ${formatMonthLabel(
                         month.monthKey,
                       )}`}
                       className="graph-line-svg"
@@ -1815,39 +1922,39 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
                         y2={zeroY}
                       />
                       {chartPoints.map((point) =>
-                        point.netCents !== 0 ? (
+                        point.dailyMovementCents !== 0 ? (
                           <line
-                            className={`graph-cashflow-bar ${
-                              point.netCents > 0 ? "is-positive" : "is-negative"
+                            className={`graph-daily-movement-bar ${
+                              point.dailyMovementCents > 0 ? "is-positive" : "is-negative"
                             }`}
-                            key={`${point.date}-cashflow`}
+                            key={`${point.date}-daily-movement`}
                             x1={point.x}
                             x2={point.x}
                             y1={zeroY}
-                            y2={getSignedGraphLineY(point.netCents, graphScaleMaxCents)}
+                            y2={getSignedGraphLineY(point.dailyMovementCents, graphScaleMaxCents)}
                           />
                         ) : null,
                       )}
-                      {cumulativePolylinePoints ? (
-                        <polyline className="graph-line-path graph-total-line-path" points={cumulativePolylinePoints} />
+                      {accountBalancePolylinePoints ? (
+                        <polyline className="graph-line-path graph-total-line-path" points={accountBalancePolylinePoints} />
                       ) : null}
                       {chartPoints.map((point) => (
                         <circle
-                          className={`graph-line-point ${point.netCents !== 0 ? "has-cashflow" : ""} ${
+                          className={`graph-line-point ${point.dailyMovementCents !== 0 ? "has-movement" : ""} ${
                             isGraphPointSelected(point, selectedDate, lockedDayOfMonth) ? "is-selected" : ""
                           }`}
                           cx={point.x}
-                          cy={getSignedGraphLineY(point.cumulativeNetCents, graphScaleMaxCents)}
+                          cy={getSignedGraphLineY(point.accountBalanceCents, graphScaleMaxCents)}
                           key={point.date}
-                          r={point.netCents !== 0 ? 3.8 : 2.3}
+                          r={point.dailyMovementCents !== 0 ? 3.8 : 2.3}
                         />
                       ))}
                     </svg>
                     {dailyPoints.map((point) => {
                       const isWeekend = isWeekendDate(point.date);
-                      const title = `${formatDate(point.date)} · cashflow ${formatAmount(
-                        point.netCents,
-                      )} · cumul ${formatAmount(point.cumulativeNetCents)} · ${formatCount(
+                      const title = `${formatDate(point.date)} · mouvement du jour ${formatAmount(
+                        point.dailyMovementCents,
+                      )} · solde des comptes ${formatAmount(point.accountBalanceCents)} · ${formatCount(
                         point.transactionCount,
                         "transaction",
                       )}`;
@@ -1856,7 +1963,7 @@ function DailyExpenseTimeline({ report }: { report: BudgetGraphReport }) {
                         <button
                           aria-pressed={isGraphPointSelected(point, selectedDate, lockedDayOfMonth)}
                           aria-label={title}
-                          className={`graph-day ${point.netCents !== 0 ? "has-cashflow" : ""} ${
+                          className={`graph-day ${point.dailyMovementCents !== 0 ? "has-movement" : ""} ${
                             isWeekend ? "is-weekend" : ""
                           } ${isGraphPointSelected(point, selectedDate, lockedDayOfMonth) ? "is-selected" : ""}`}
                           key={point.date}
@@ -1901,16 +2008,16 @@ function GraphSeriesLegend({
     <div className="graph-legend-panel">
       <div className="graph-reading-legend" aria-label="Légende du graphe">
         <span className="graph-reading-legend-item">
-          <span className="graph-legend-mark cumulative" />
-          <span>Cumul du mois</span>
+          <span className="graph-legend-mark account-balance" />
+          <span>Solde total des comptes</span>
         </span>
         <span className="graph-reading-legend-item">
-          <span className="graph-legend-mark cashflow-positive" />
-          <span>Cashflow +</span>
+          <span className="graph-legend-mark movement-positive" />
+          <span>Mouvement du jour positif</span>
         </span>
         <span className="graph-reading-legend-item">
-          <span className="graph-legend-mark cashflow-negative" />
-          <span>Cashflow -</span>
+          <span className="graph-legend-mark movement-negative" />
+          <span>Mouvement du jour négatif</span>
         </span>
         <span className="graph-reading-legend-item">
           <span className="graph-legend-mark zero" />
@@ -1929,10 +2036,16 @@ function GraphSeriesLegend({
         )}
       </div>
 
+      <p className="graph-math-note">
+        <strong>Mouvement du jour</strong> = entrées + sorties du jour. <strong>Solde des comptes</strong> =
+        solde de la veille + mouvement du jour, sur tout l'historique des comptes sélectionnés. Les lignes
+        « Début » servent de soldes d'ouverture et ne sont pas comptées comme mouvements.
+      </p>
+
       <div className="graph-series-legend" aria-label="Dépenses par catégorie dans le périmètre">
         <span className="graph-series-legend-item is-total">
           <span className="graph-series-line-swatch" />
-          <span>Dépenses</span>
+          <span>Dépenses détaillées</span>
           <small>{formatAmount(-totalExpenseCents)}</small>
         </span>
         {visibleCategorySeries.map((series) => (
@@ -1978,20 +2091,19 @@ function GraphPointSummaryStrip({
         <strong>{formatDate(point.date)}</strong>
       </span>
       <span>
-        <small>Cashflow</small>
-        <strong className={getSignedAmountToneClass(point.netCents)}>
-          {formatAmount(point.netCents)}
+        <small>Mouvement du jour</small>
+        <strong className={getSignedAmountToneClass(point.dailyMovementCents)}>
+          {formatAmount(point.dailyMovementCents)}
         </strong>
       </span>
       <span>
-        <small>Cumul</small>
-        <strong className={getSignedAmountToneClass(point.cumulativeNetCents)}>
-          {formatAmount(point.cumulativeNetCents)}
+        <small>Solde des comptes</small>
+        <strong className={getSignedAmountToneClass(point.accountBalanceCents)}>
+          {formatAmount(point.accountBalanceCents)}
         </strong>
       </span>
-      <span>
-        <small>Lignes</small>
-        <strong>{formatNumber(point.transactionCount)}</strong>
+      <span className="graph-transaction-count">
+        <small>{formatCount(point.transactionCount, "transaction")}</small>
       </span>
     </div>
   );
@@ -2093,7 +2205,7 @@ function MonthlyComparisonTable({ report }: { report: BudgetGraphReport }) {
           <p className="eyebrow">Comparatif</p>
           <h2>Synthèse mensuelle</h2>
         </div>
-        <span className="section-note">Cashflow signé, rythme moyen et écarts.</span>
+        <span className="section-note">Mouvements signés, rythme moyen et écarts.</span>
       </div>
 
       <div className="graph-table-scroll">
@@ -2101,7 +2213,7 @@ function MonthlyComparisonTable({ report }: { report: BudgetGraphReport }) {
           <thead>
             <tr>
               <th>Mois</th>
-              <th className="right-header">Cashflow net</th>
+              <th className="right-header">Mouvement net</th>
               <th className="right-header">Moy./jour</th>
               <th className="right-header">Vs mois précédent</th>
               <th className="right-header">Vs moyenne</th>
@@ -2655,6 +2767,7 @@ function CategoryBalanceAlertBanner({ alerts }: { alerts: CategoryBalanceAlert[]
 
 function OverviewTransactionsSection({
   categories,
+  highlightedDate,
   onlyExpenses,
   onAddTransaction,
   onDeleteTransaction,
@@ -2674,6 +2787,7 @@ function OverviewTransactionsSection({
   trackedAccounts,
 }: {
   categories: CategoryDefinition[];
+  highlightedDate?: string;
   onlyExpenses: boolean;
   onAddTransaction: (nextTransaction: BudgetTransaction) => void;
   onDeleteTransaction: (transactionId: string) => void;
@@ -2714,6 +2828,9 @@ function OverviewTransactionsSection({
     () => transactions.filter((transaction) => selectedTransactionIdSet.has(transaction.id)),
     [selectedTransactionIdSet, transactions],
   );
+  const highlightedTransactionCount = highlightedDate
+    ? transactions.filter((transaction) => transaction.date === highlightedDate).length
+    : 0;
   const selectedBatchCategory = categories.find(
     (category) => category.id === batchDraft.categoryId,
   );
@@ -3203,6 +3320,16 @@ function OverviewTransactionsSection({
         />
       </div>
 
+      {highlightedDate ? (
+        <div className="graph-date-highlight-note" role="status">
+          <CalendarDays aria-hidden="true" size={15} />
+          <span>
+            Jour verrouillÃ© : {formatDate(highlightedDate)} Â·{" "}
+            {formatCount(highlightedTransactionCount, "transaction mise en avant", "transactions mises en avant")}
+          </span>
+        </div>
+      ) : null}
+
       <div className="batch-selection-toolbar">
         <div>
           <strong>Sélection multiple</strong>
@@ -3255,6 +3382,7 @@ function OverviewTransactionsSection({
               transactions.map((transaction) => {
                 const isExpanded = expandedTransactionId === transaction.id;
                 const isSelected = selectedTransactionIdSet.has(transaction.id);
+                const isGraphDayMatch = transaction.date === highlightedDate;
                 const isBatchEditExpanded =
                   isExpanded && isSelected && selectedTransactions.length > 1;
                 return (
@@ -3264,7 +3392,7 @@ function OverviewTransactionsSection({
                       aria-selected={isSelected}
                       className={`ledger-transaction-row ${isExpanded ? "is-expanded" : ""} ${
                         isSelected ? "is-selected-for-batch" : ""
-                      }`}
+                      } ${isGraphDayMatch ? "is-graph-day-match" : ""}`}
                       onClick={(event) => {
                         if (event.ctrlKey || event.metaKey) {
                           event.preventDefault();
@@ -4170,6 +4298,7 @@ function AccountSettingsPanel({
   onChangeNewAccountName,
   onDeleteAccount,
   onRenameAccount,
+  onUpdateInitialBalance,
 }: {
   accountRows: AccountSettingsRow[];
   newAccountName: string;
@@ -4181,8 +4310,10 @@ function AccountSettingsPanel({
     targetAccountId?: string,
   ) => void;
   onRenameAccount: (accountId: string, nextAccountId: string) => void;
+  onUpdateInitialBalance: (accountId: string, balanceCents: number) => void;
 }) {
   const [accountDrafts, setAccountDrafts] = useState<Record<string, string>>({});
+  const [initialBalanceDrafts, setInitialBalanceDrafts] = useState<Record<string, string>>({});
   const [deleteDraft, setDeleteDraft] = useState<{
     accountId: string;
     mode: AccountDeleteMode;
@@ -4200,8 +4331,19 @@ function AccountSettingsPanel({
     );
   }, [accountRows]);
 
+  useEffect(() => {
+    setInitialBalanceDrafts((currentDrafts) =>
+      accountRows.reduce<Record<string, string>>((nextDrafts, row) => {
+        nextDrafts[row.accountId] =
+          currentDrafts[row.accountId] ?? formatAmountInputValue(row.initialBalanceCents);
+        return nextDrafts;
+      }, {}),
+    );
+  }, [accountRows]);
+
   function saveAccountName(accountId: string) {
     const nextName = (accountDrafts[accountId] ?? "").trim();
+    const initialBalanceCents = parseAmountInputToCents(initialBalanceDrafts[accountId] ?? "");
     if (!nextName) {
       setAccountError("Le nom de la banque ne peut pas être vide.");
       return;
@@ -4210,7 +4352,12 @@ function AccountSettingsPanel({
       setAccountError("Une banque avec ce nom existe déjà.");
       return;
     }
+    if (initialBalanceCents === undefined) {
+      setAccountError("La valeur initiale doit être un montant valide.");
+      return;
+    }
 
+    onUpdateInitialBalance(accountId, initialBalanceCents);
     onRenameAccount(accountId, nextName);
     setAccountError("");
   }
@@ -4244,10 +4391,10 @@ function AccountSettingsPanel({
       <div className="section-heading">
         <div>
           <p className="eyebrow">Banques</p>
-          <h2>Banques suivies</h2>
+          <h2>Banques et valeurs initiales</h2>
         </div>
         <span className="section-note">
-          Renommer une banque met à jour les transactions liées.
+          Solde courant = valeur initiale + toutes les transactions du compte.
         </span>
       </div>
 
@@ -4292,9 +4439,25 @@ function AccountSettingsPanel({
                     value={accountDrafts[row.accountId] ?? row.accountId}
                   />
                 </label>
+                <label>
+                  Valeur initiale
+                  <input
+                    inputMode="decimal"
+                    onChange={(event) =>
+                      setInitialBalanceDrafts((currentDrafts) => ({
+                        ...currentDrafts,
+                        [row.accountId]: event.target.value,
+                      }))
+                    }
+                    value={
+                      initialBalanceDrafts[row.accountId] ??
+                      formatAmountInputValue(row.initialBalanceCents)
+                    }
+                  />
+                </label>
                 <div className="account-settings-stats">
                   <span>{formatCount(row.transactionCount, "transaction")}</span>
-                  <span>{formatAmount(row.balanceCents)}</span>
+                  <span>Solde courant : {formatAmount(row.balanceCents)}</span>
                   <span>
                     Dernière: {row.lastTransactionDate ? formatDate(row.lastTransactionDate) : "n/a"}
                   </span>
@@ -4302,7 +4465,11 @@ function AccountSettingsPanel({
                 <div className="account-settings-actions">
                   <button
                     className="secondary-button"
-                    disabled={(accountDrafts[row.accountId] ?? row.accountId).trim() === row.accountId}
+                    disabled={
+                      (accountDrafts[row.accountId] ?? row.accountId).trim() === row.accountId &&
+                      parseAmountInputToCents(initialBalanceDrafts[row.accountId] ?? "") ===
+                        row.initialBalanceCents
+                    }
                     onClick={() => saveAccountName(row.accountId)}
                     type="button"
                   >
@@ -4425,6 +4592,7 @@ function CategoriesView({
   onSelectCategory,
   onUpdateCategory,
   onUpdateCustomField,
+  onUpdateInitialBalance,
   onUpdateSubcategory,
   selectedCategoryId,
   setCustomFieldDrafts,
@@ -4477,6 +4645,7 @@ function CategoriesView({
     fieldId: string,
     patch: Partial<Pick<CategoryCustomFieldDefinition, "label" | "type" | "unit" | "required">>,
   ) => void;
+  onUpdateInitialBalance: (accountId: string, balanceCents: number) => void;
   onUpdateSubcategory: (
     categoryId: string,
     subcategoryId: string,
@@ -4793,6 +4962,7 @@ function CategoriesView({
           onChangeNewAccountName={onChangeNewAccountName}
           onDeleteAccount={onDeleteAccount}
           onRenameAccount={onRenameAccount}
+          onUpdateInitialBalance={onUpdateInitialBalance}
         />
       ) : null}
 
@@ -5960,9 +6130,9 @@ function DataExportPanel({
         </span>
         <div>
           <p className="eyebrow">Exportation</p>
-          <h3>Extraire les données classées</h3>
+          <h3>Exporter les données privées</h3>
           <p>
-            Transactions, dates, comptes, catégories, sous-catégories, tags et champs personnalisés.
+            Le backup privé est la source unique des exports JSON, CSV et XLSX.
           </p>
         </div>
       </div>
@@ -6889,6 +7059,38 @@ function filterOverviewTransactions<T extends BudgetTransaction>(
   });
 }
 
+function filterTransactionsBySelectedAccounts(
+  transactions: BudgetTransaction[],
+  selectedAccountIds: string[],
+): BudgetTransaction[] {
+  if (isNoFilterSelection(selectedAccountIds)) {
+    return [];
+  }
+  if (!hasNarrowFilterSelection(selectedAccountIds)) {
+    return transactions;
+  }
+
+  const selectedAccountIdSet = new Set(selectedAccountIds);
+  return transactions.filter((transaction) => selectedAccountIdSet.has(transaction.accountId));
+}
+
+function filterInitialBalancesBySelectedAccounts(
+  initialBalances: Record<string, number>,
+  selectedAccountIds: string[],
+): Record<string, number> {
+  if (isNoFilterSelection(selectedAccountIds)) {
+    return {};
+  }
+  if (!hasNarrowFilterSelection(selectedAccountIds)) {
+    return initialBalances;
+  }
+
+  const selectedAccountIdSet = new Set(selectedAccountIds);
+  return Object.fromEntries(
+    Object.entries(initialBalances).filter(([accountId]) => selectedAccountIdSet.has(accountId)),
+  );
+}
+
 function filterOverviewLedgerScope(
   transactions: EnrichedBudgetTransaction[],
   filters: OverviewFilters,
@@ -6978,11 +7180,13 @@ function compareOverviewLedgerTransactions(
 }
 
 function buildBudgetGraphReport(
-  transactions: BudgetTransaction[],
+  accountTransactions: BudgetTransaction[],
+  detailTransactions: BudgetTransaction[],
+  initialBalances: Record<string, number>,
   categories: CategoryDefinition[],
   filters: OverviewFilters,
 ): BudgetGraphReport {
-  const monthKeys = getGraphMonthKeys(transactions, filters);
+  const monthKeys = getGraphMonthKeys(accountTransactions, filters);
   const monthKeySet = new Set(monthKeys);
   const dailyPointByDate = new Map<string, GraphDailyPoint>();
   const monthSummaryByKey = new Map<string, GraphMonthSummary>();
@@ -7012,21 +7216,21 @@ function buildBudgetGraphReport(
       const date = createDateKey(monthKey, day);
       dailyPointByDate.set(date, {
         active: false,
+        accountBalanceCents: 0,
         categoryDetails: [],
-        cumulativeNetCents: 0,
         date,
+        dailyMovementCents: 0,
         dayOfMonth: day,
         expenseCents: 0,
         incomeCents: 0,
         monthKey,
-        netCents: 0,
         transactionDetails: [],
         transactionCount: 0,
       });
     }
   }
 
-  for (const transaction of transactions) {
+  for (const transaction of accountTransactions) {
     const monthKey = getBudgetMonthKey(transaction);
     if (!monthKeySet.has(monthKey)) {
       continue;
@@ -7038,11 +7242,9 @@ function buildBudgetGraphReport(
     const monthSummary = monthSummaryByKey.get(monthKey);
     const category = categoryById.get(transaction.categoryId);
     const categoryName = category?.name ?? "Sans catégorie";
-    const categoryColor = category?.color ?? "#7b8794";
 
     if (dailyPoint) {
       dailyPoint.active = true;
-      dailyPoint.netCents += transaction.amountCents;
       dailyPoint.transactionCount += transactionCount;
       if (transaction.amountCents >= 0) {
         dailyPoint.incomeCents += transaction.amountCents;
@@ -7050,6 +7252,40 @@ function buildBudgetGraphReport(
         dailyPoint.expenseCents += Math.abs(transaction.amountCents);
       }
 
+      dailyPoint.transactionDetails.push({
+        accountId: transaction.accountId,
+        amountCents: transaction.amountCents,
+        categoryName,
+        description: transaction.description,
+        id: transaction.id,
+        tags: transaction.tags,
+      });
+    }
+
+    if (monthSummary) {
+      monthSummary.netCents += transaction.amountCents;
+      monthSummary.transactionCount += transactionCount;
+      if (transaction.amountCents >= 0) {
+        monthSummary.incomeCents += transaction.amountCents;
+      } else {
+        monthSummary.expenseCents += Math.abs(transaction.amountCents);
+      }
+    }
+  }
+
+  for (const transaction of detailTransactions) {
+    const monthKey = getBudgetMonthKey(transaction);
+    if (!monthKeySet.has(monthKey)) {
+      continue;
+    }
+
+    const transactionCount = transaction.sourceRowCount ?? 1;
+    const dailyPoint = dailyPointByDate.get(transaction.date.slice(0, 10));
+    const category = categoryById.get(transaction.categoryId);
+    const categoryName = category?.name ?? "Sans catÃ©gorie";
+    const categoryColor = category?.color ?? "#7b8794";
+
+    if (dailyPoint) {
       const categoryDetail =
         dailyPoint.categoryDetails.find(
           (detail) => detail.categoryId === transaction.categoryId,
@@ -7073,24 +7309,6 @@ function buildBudgetGraphReport(
       if (!dailyPoint.categoryDetails.includes(categoryDetail)) {
         dailyPoint.categoryDetails.push(categoryDetail);
       }
-      dailyPoint.transactionDetails.push({
-        accountId: transaction.accountId,
-        amountCents: transaction.amountCents,
-        categoryName,
-        description: transaction.description,
-        id: transaction.id,
-        tags: transaction.tags,
-      });
-    }
-
-    if (monthSummary) {
-      monthSummary.netCents += transaction.amountCents;
-      monthSummary.transactionCount += transactionCount;
-      if (transaction.amountCents >= 0) {
-        monthSummary.incomeCents += transaction.amountCents;
-      } else {
-        monthSummary.expenseCents += Math.abs(transaction.amountCents);
-      }
     }
 
     const existingCategoryRow =
@@ -7113,15 +7331,17 @@ function buildBudgetGraphReport(
   const dailyPoints = [...dailyPointByDate.values()].sort((left, right) =>
     left.date.localeCompare(right.date),
   );
-  let cumulativeMonthKey = "";
-  let cumulativeNetCents = 0;
+  const balanceByDate = new Map(
+    buildDailyAccountBalanceTimeline(
+      accountTransactions,
+      dailyPoints.map((point) => point.date),
+      initialBalances,
+    ).map((balance) => [balance.date, balance]),
+  );
   for (const point of dailyPoints) {
-    if (point.monthKey !== cumulativeMonthKey) {
-      cumulativeMonthKey = point.monthKey;
-      cumulativeNetCents = 0;
-    }
-    cumulativeNetCents += point.netCents;
-    point.cumulativeNetCents = cumulativeNetCents;
+    const balance = balanceByDate.get(point.date);
+    point.accountBalanceCents = balance?.accountBalanceCents ?? 0;
+    point.dailyMovementCents = balance?.dailyMovementCents ?? 0;
     point.categoryDetails.sort(
       (left, right) =>
         right.expenseCents - left.expenseCents ||
@@ -7204,16 +7424,16 @@ function buildBudgetGraphReport(
     averageMonthlyNetCents,
     categoryRows,
     dailyPoints,
-    maxCumulativeNetAbsCents: dailyPoints.reduce(
-      (maxNet, point) => Math.max(maxNet, Math.abs(point.cumulativeNetCents)),
+    maxAccountBalanceAbsCents: dailyPoints.reduce(
+      (maxBalance, point) => Math.max(maxBalance, Math.abs(point.accountBalanceCents)),
       0,
     ),
     maxDailyExpenseCents: dailyPoints.reduce(
       (maxExpense, point) => Math.max(maxExpense, point.expenseCents),
       0,
     ),
-    maxDailyNetAbsCents: dailyPoints.reduce(
-      (maxNet, point) => Math.max(maxNet, Math.abs(point.netCents)),
+    maxDailyMovementAbsCents: dailyPoints.reduce(
+      (maxMovement, point) => Math.max(maxMovement, Math.abs(point.dailyMovementCents)),
       0,
     ),
     monthKeys,
@@ -8048,59 +8268,34 @@ function pruneCustomFieldValues(
 
 function buildTrackedAccountBalances(
   transactions: BudgetTransaction[],
-  balanceChecks: AccountBalanceCheck[],
-  trackedAccounts: string[],
-): AccountBalanceRow[] {
-  const trackedAccountSet = new Set(trackedAccounts);
-  const balances = buildAccountBalances(
-    transactions.filter((transaction) => trackedAccountSet.has(transaction.accountId)),
-    balanceChecks.filter((check) => trackedAccountSet.has(check.accountId)),
-  );
-  const balanceByAccount = new Map(balances.map((balance) => [balance.accountId, balance]));
-
-  return trackedAccounts
-    .map(
-      (accountId) =>
-        balanceByAccount.get(accountId) ?? {
-          accountId,
-          balanceCents: 0,
-          expenseCents: 0,
-          incomeCents: 0,
-          transactionCount: 0,
-        },
-    )
-    .sort((left, right) => left.accountId.localeCompare(right.accountId, "fr-BE"));
-}
-
-function buildAccountSettingsRows(
-  transactions: BudgetTransaction[],
+  initialBalances: Record<string, number>,
   trackedAccounts: string[],
 ): AccountSettingsRow[] {
+  const trackedAccountSet = new Set(trackedAccounts);
   const rowByAccount = new Map<string, AccountSettingsRow>();
-
   for (const accountId of trackedAccounts) {
+    const initialBalanceCents = initialBalances[accountId] ?? 0;
     rowByAccount.set(accountId, {
       accountId,
-      balanceCents: 0,
+      balanceCents: initialBalanceCents,
       expenseCents: 0,
       incomeCents: 0,
+      initialBalanceCents,
       transactionCount: 0,
     });
   }
 
   for (const transaction of transactions) {
-    const row =
-      rowByAccount.get(transaction.accountId) ?? {
-        accountId: transaction.accountId,
-        balanceCents: 0,
-        expenseCents: 0,
-        incomeCents: 0,
-        transactionCount: 0,
-      };
-
+    if (!trackedAccountSet.has(transaction.accountId)) {
+      continue;
+    }
+    const row = rowByAccount.get(transaction.accountId);
+    if (!row) {
+      continue;
+    }
     row.balanceCents += transaction.amountCents;
     row.transactionCount += transaction.sourceRowCount ?? 1;
-    if (transaction.amountCents > 0) {
+    if (transaction.amountCents >= 0) {
       row.incomeCents += transaction.amountCents;
     } else {
       row.expenseCents += Math.abs(transaction.amountCents);
@@ -8108,12 +8303,30 @@ function buildAccountSettingsRows(
     if (!row.lastTransactionDate || transaction.date > row.lastTransactionDate) {
       row.lastTransactionDate = transaction.date;
     }
-
-    rowByAccount.set(transaction.accountId, row);
   }
 
   return [...rowByAccount.values()].sort((left, right) =>
     left.accountId.localeCompare(right.accountId, "fr-BE"),
+  );
+}
+
+function deriveInitialAccountBalances(
+  checks: AccountBalanceCheck[],
+): Record<string, number> {
+  const earliestCheckByAccount = new Map<string, AccountBalanceCheck>();
+  for (const check of checks) {
+    const current = earliestCheckByAccount.get(check.accountId);
+    if (
+      !current ||
+      check.sourcePeriodIndex < current.sourcePeriodIndex ||
+      (check.sourcePeriodIndex === current.sourcePeriodIndex &&
+        check.sourceRowNumber < current.sourceRowNumber)
+    ) {
+      earliestCheckByAccount.set(check.accountId, check);
+    }
+  }
+  return Object.fromEntries(
+    [...earliestCheckByAccount.values()].map((check) => [check.accountId, check.balanceCents]),
   );
 }
 

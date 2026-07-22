@@ -1,10 +1,15 @@
 import type { BudgetTransaction, CategoryDefinition } from "./budgetModel";
+import type { UserDataBundle } from "../modules/userData/userDataStore";
 
 type CellValue = string | number | boolean | undefined;
 
 interface Worksheet {
   name: string;
   rows: CellValue[][];
+}
+
+export interface PrivateDataExportModel {
+  worksheets: Worksheet[];
 }
 
 interface TransactionExportRow {
@@ -39,62 +44,25 @@ export function createBudgetExportFileStem(now = new Date()): string {
   return `budget-export-${now.toISOString().slice(0, 10)}`;
 }
 
-export function createBudgetTransactionsCsv(
-  transactions: BudgetTransaction[],
-  categories: CategoryDefinition[],
-): string {
-  const rows = buildTransactionExportRows(transactions, categories);
-  return toCsv([
-    [
-      "ID",
-      "Date",
-      "Annee",
-      "Mois",
-      "Compte",
-      "Description",
-      "Beneficiaire",
-      "Montant EUR",
-      "Montant cents",
-      "Sens",
-      "Categorie",
-      "Sous-categorie",
-      "Tags",
-      "Champs personnalises",
-      "Source",
-      "Feuille source",
-      "Ligne source",
-    ],
-    ...rows.map((row) => [
-      row.id,
-      row.date,
-      row.year,
-      row.month,
-      row.account,
-      row.description,
-      row.beneficiary,
-      row.amountEur,
-      row.amountCents,
-      row.direction,
-      row.category,
-      row.subcategory,
-      row.tags,
-      row.customFields,
-      row.source,
-      row.sourceSheet,
-      row.sourceRowNumber,
-    ]),
-  ]);
+export function createPrivateDataCsv(bundle: UserDataBundle): string {
+  return toSectionedCsv(createPrivateDataExportModel(bundle).worksheets);
 }
 
-export function createBudgetWorkbookXlsx(
-  transactions: BudgetTransaction[],
-  categories: CategoryDefinition[],
-): Uint8Array {
-  const transactionRows = buildTransactionExportRows(transactions, categories);
-  const tagRows = buildTagExportRows(transactions, categories);
-  const categoryRows = buildCategoryExportRows(categories);
+export function createPrivateDataWorkbookXlsx(bundle: UserDataBundle): Uint8Array {
+  return createXlsxWorkbook(createPrivateDataExportModel(bundle).worksheets);
+}
 
-  return createXlsxWorkbook([
+export function createPrivateDataExportModel(bundle: UserDataBundle): PrivateDataExportModel {
+  const transactionRows = buildTransactionExportRows(bundle.transactions, bundle.categories);
+  const worksheets: Worksheet[] = [
+    {
+      name: "Metadata",
+      rows: buildMetadataExportRows(bundle),
+    },
+    {
+      name: "Accounts",
+      rows: buildAccountExportRows(bundle),
+    },
     {
       name: "Transactions",
       rows: [
@@ -152,17 +120,173 @@ export function createBudgetWorkbookXlsx(
           "Sous-categorie archivee",
           "Champs speciaux",
         ],
-        ...categoryRows,
+        ...buildCategoryExportRows(bundle.categories),
       ],
     },
     {
       name: "Tags",
       rows: [
         ["Tag", "Transactions", "Total net EUR", "Premiere date", "Derniere date", "Categories"],
-        ...tagRows,
+        ...buildTagExportRows(bundle.transactions, bundle.categories, bundle.tags),
       ],
     },
+    {
+      name: "Classification memory",
+      rows: buildClassificationMemoryExportRows(bundle),
+    },
+    {
+      name: "Balance checks",
+      rows: buildBalanceCheckExportRows(bundle),
+    },
+    {
+      name: "Private data",
+      rows: buildPrivateDataLeafRows(bundle),
+    },
+  ];
+
+  return { worksheets };
+}
+
+function buildMetadataExportRows(bundle: UserDataBundle): CellValue[][] {
+  return [
+    ["Setting", "Value"],
+    ["Backup version", bundle.version],
+    ["Exported at", bundle.exportedAt],
+    ["Transactions", bundle.transactions.length],
+    ["Tracked accounts", bundle.trackedAccounts.length],
+    ["Categories", bundle.categories.length],
+    ["Tags", bundle.tags.length],
+    ["Classification memory entries", bundle.classificationMemory.length],
+    ["Balance checks", bundle.accountBalanceChecks.length],
+  ];
+}
+
+function buildAccountExportRows(bundle: UserDataBundle): CellValue[][] {
+  const accounts = new Set([
+    ...bundle.trackedAccounts,
+    ...Object.keys(bundle.initialAccountBalances),
+    ...bundle.transactions.map((transaction) => transaction.accountId),
   ]);
+
+  return [
+    [
+      "Account",
+      "Tracked",
+      "Initial balance EUR",
+      "Initial balance cents",
+      "Transactions",
+      "Movement total EUR",
+      "Current balance EUR",
+    ],
+    ...[...accounts]
+      .sort((left, right) => left.localeCompare(right, "fr-BE", { sensitivity: "base" }))
+      .map((accountId) => {
+        const transactions = bundle.transactions.filter(
+          (transaction) => transaction.accountId === accountId,
+        );
+        const initialBalanceCents = bundle.initialAccountBalances[accountId] ?? 0;
+        const movementCents = transactions.reduce(
+          (sum, transaction) => sum + transaction.amountCents,
+          0,
+        );
+
+        return [
+          accountId,
+          bundle.trackedAccounts.includes(accountId) ? "yes" : "no",
+          initialBalanceCents / 100,
+          initialBalanceCents,
+          transactions.length,
+          movementCents / 100,
+          (initialBalanceCents + movementCents) / 100,
+        ];
+      }),
+  ];
+}
+
+function buildClassificationMemoryExportRows(bundle: UserDataBundle): CellValue[][] {
+  return [
+    [
+      "ID",
+      "Account",
+      "Description",
+      "Amount cents",
+      "Category",
+      "Subcategory",
+      "Beneficiary",
+      "Tags",
+      "Custom fields",
+      "Confirmation count",
+      "Confirmed at",
+    ],
+    ...bundle.classificationMemory.map((entry) => [
+      entry.id,
+      entry.accountId,
+      entry.description,
+      entry.amountCents,
+      entry.classification.category,
+      entry.classification.subcategory ?? "",
+      entry.beneficiary ?? entry.classification.normalizedBeneficiary ?? "",
+      entry.classification.tags.join(", "),
+      formatCustomFields(entry.classification.customFields),
+      entry.confirmationCount,
+      entry.confirmedAt,
+    ]),
+  ];
+}
+
+function buildBalanceCheckExportRows(bundle: UserDataBundle): CellValue[][] {
+  return [
+    [
+      "ID",
+      "Account",
+      "Balance EUR",
+      "Balance cents",
+      "Date",
+      "Source",
+      "Source sheet",
+      "Source period",
+      "Source row",
+    ],
+    ...bundle.accountBalanceChecks.map((check) => [
+      check.id,
+      check.accountId,
+      check.balanceCents / 100,
+      check.balanceCents,
+      check.date,
+      check.source,
+      check.sourceSheet,
+      check.sourcePeriodLabel ?? check.sourcePeriodKey ?? "",
+      check.sourceRowNumber,
+    ]),
+  ];
+}
+
+function buildPrivateDataLeafRows(bundle: UserDataBundle): CellValue[][] {
+  const rows: CellValue[][] = [["Path", "Type", "Value"]];
+  appendPrivateDataLeaves(rows, bundle, "$");
+  return rows;
+}
+
+function appendPrivateDataLeaves(rows: CellValue[][], value: unknown, path: string): void {
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      rows.push([path, "array", "[]"]);
+      return;
+    }
+    value.forEach((item, index) => appendPrivateDataLeaves(rows, item, `${path}[${index}]`));
+    return;
+  }
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value);
+    if (entries.length === 0) {
+      rows.push([path, "object", "{}"]);
+      return;
+    }
+    entries.forEach(([key, item]) => appendPrivateDataLeaves(rows, item, `${path}.${key}`));
+    return;
+  }
+
+  rows.push([path, value === null ? "null" : typeof value, value === null ? "" : String(value)]);
 }
 
 function buildTransactionExportRows(
@@ -234,6 +358,7 @@ function buildCategoryExportRows(categories: CategoryDefinition[]): CellValue[][
 function buildTagExportRows(
   transactions: BudgetTransaction[],
   categories: CategoryDefinition[],
+  catalogTags: string[],
 ): CellValue[][] {
   const categoryById = new Map(categories.map((category) => [category.id, category.name]));
   const tagStats = new Map<
@@ -266,6 +391,18 @@ function buildTagExportRows(
     }
   }
 
+  for (const tag of catalogTags) {
+    if (!tagStats.has(tag)) {
+      tagStats.set(tag, {
+        categories: new Set<string>(),
+        count: 0,
+        firstDate: "",
+        lastDate: "",
+        netCents: 0,
+      });
+    }
+  }
+
   return [...tagStats.entries()]
     .sort(([left], [right]) => left.localeCompare(right, "fr-BE", { sensitivity: "base" }))
     .map(([tag, stats]) => [
@@ -293,6 +430,15 @@ function toCsv(rows: CellValue[][]): string {
   return `\uFEFF${rows.map((row) => row.map(escapeCsvCell).join(";")).join("\r\n")}\r\n`;
 }
 
+function toSectionedCsv(worksheets: Worksheet[]): string {
+  const rows = worksheets.flatMap((worksheet, index) => [
+    ...(index > 0 ? [[]] : []),
+    [`[${worksheet.name}]`],
+    ...worksheet.rows,
+  ]);
+  return toCsv(rows);
+}
+
 function escapeCsvCell(value: CellValue): string {
   const text = value === undefined ? "" : String(value);
   if (/[;\r\n"]/.test(text)) {
@@ -308,6 +454,7 @@ function createXlsxWorkbook(worksheets: Worksheet[]): Uint8Array {
   files.set("_rels/.rels", createRootRelsXml());
   files.set("xl/workbook.xml", createWorkbookXml(worksheets));
   files.set("xl/_rels/workbook.xml.rels", createWorkbookRelsXml(worksheets.length));
+  files.set("xl/styles.xml", createStylesXml());
 
   worksheets.forEach((worksheet, index) => {
     files.set(`xl/worksheets/sheet${index + 1}.xml`, createWorksheetXml(worksheet.rows));
@@ -324,7 +471,7 @@ function createContentTypesXml(sheetCount: number): string {
   ).join("");
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${worksheetOverrides}</Types>`;
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${worksheetOverrides}</Types>`;
 }
 
 function createRootRelsXml(): string {
@@ -340,7 +487,12 @@ function createWorkbookRelsXml(sheetCount: number): string {
   ).join("");
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationships}</Relationships>`;
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationships}<Relationship Id="rId${sheetCount + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+}
+
+function createStylesXml(): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF24516B"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 }
 
 function createWorkbookXml(worksheets: Worksheet[]): string {
@@ -356,32 +508,52 @@ function createWorkbookXml(worksheets: Worksheet[]): string {
 }
 
 function createWorksheetXml(rows: CellValue[][]): string {
+  const columnCount = rows.reduce((maximum, row) => Math.max(maximum, row.length), 0);
+  const columns = Array.from({ length: columnCount }, (_, columnIndex) => {
+    const width = Math.min(
+      40,
+      Math.max(
+        10,
+        ...rows
+          .slice(0, 200)
+          .map((row) => String(row[columnIndex] ?? "").length + 2),
+      ),
+    );
+    return `<col min="${columnIndex + 1}" max="${columnIndex + 1}" width="${width}" customWidth="1"/>`;
+  }).join("");
   const sheetRows = rows
     .map((row, rowIndex) => {
       const rowNumber = rowIndex + 1;
       const cells = row
         .map((value, columnIndex) =>
-          createCellXml(toColumnName(columnIndex + 1), rowNumber, value),
+          createCellXml(toColumnName(columnIndex + 1), rowNumber, value, rowIndex === 0),
         )
         .join("");
       return `<row r="${rowNumber}">${cells}</row>`;
     })
     .join("");
 
+  const lastCell = columnCount > 0 ? `${toColumnName(columnCount)}${Math.max(rows.length, 1)}` : "A1";
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${columns}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${lastCell}"/></worksheet>`;
 }
 
-function createCellXml(columnName: string, rowNumber: number, value: CellValue): string {
+function createCellXml(
+  columnName: string,
+  rowNumber: number,
+  value: CellValue,
+  isHeader: boolean,
+): string {
   const reference = `${columnName}${rowNumber}`;
+  const style = isHeader ? ' s="1"' : "";
   if (typeof value === "number" && Number.isFinite(value)) {
-    return `<c r="${reference}"><v>${value}</v></c>`;
+    return `<c r="${reference}"${style}><v>${value}</v></c>`;
   }
   if (typeof value === "boolean") {
-    return `<c r="${reference}" t="b"><v>${value ? 1 : 0}</v></c>`;
+    return `<c r="${reference}"${style} t="b"><v>${value ? 1 : 0}</v></c>`;
   }
 
-  return `<c r="${reference}" t="inlineStr"><is><t>${escapeXmlText(
+  return `<c r="${reference}"${style} t="inlineStr"><is><t>${escapeXmlText(
     value === undefined ? "" : String(value),
   )}</t></is></c>`;
 }

@@ -1,5 +1,6 @@
 import {
   cloneCategories,
+  type AccountBalanceCheck,
   type BudgetTransaction,
   type CategoryDefinition,
 } from "../../domain/budgetModel";
@@ -7,8 +8,10 @@ import type { ClassificationMemoryEntry } from "../../domain/transactionSimilari
 
 const STORAGE_PREFIX = "budget-app.private.v2";
 const storageKeys = {
+  accountBalanceChecks: `${STORAGE_PREFIX}.account-balance-checks`,
   categories: `${STORAGE_PREFIX}.categories`,
   classificationMemory: `${STORAGE_PREFIX}.classification-memory`,
+  initialAccountBalances: `${STORAGE_PREFIX}.initial-account-balances`,
   tags: `${STORAGE_PREFIX}.tags`,
   trackedAccounts: `${STORAGE_PREFIX}.tracked-accounts`,
   transactions: `${STORAGE_PREFIX}.transactions`,
@@ -22,9 +25,11 @@ const legacyStorageKeys = {
 } as const;
 
 export interface UserDataBundle {
+  accountBalanceChecks: AccountBalanceCheck[];
   categories: CategoryDefinition[];
   classificationMemory: ClassificationMemoryEntry[];
   exportedAt: string;
+  initialAccountBalances: Record<string, number>;
   tags: string[];
   trackedAccounts: string[];
   transactions: BudgetTransaction[];
@@ -36,6 +41,28 @@ export function loadBudgetTransactions(fallback: BudgetTransaction[]): BudgetTra
     readFirstArray([storageKeys.transactions, legacyStorageKeys.transactions], isBudgetTransaction) ??
       fallback,
   );
+}
+
+export function loadAccountBalanceChecks(fallback: AccountBalanceCheck[] = []): AccountBalanceCheck[] {
+  return cloneBalanceChecks(
+    readFirstArray([storageKeys.accountBalanceChecks], isAccountBalanceCheck) ?? fallback,
+  );
+}
+
+export function saveAccountBalanceChecks(checks: AccountBalanceCheck[]): void {
+  write(storageKeys.accountBalanceChecks, checks);
+}
+
+export function loadInitialAccountBalances(
+  fallback: Record<string, number> = {},
+): Record<string, number> {
+  return cloneInitialAccountBalances(
+    readRecord(storageKeys.initialAccountBalances, isInitialAccountBalances) ?? fallback,
+  );
+}
+
+export function saveInitialAccountBalances(balances: Record<string, number>): void {
+  write(storageKeys.initialAccountBalances, cloneInitialAccountBalances(balances));
 }
 
 export function saveBudgetTransactions(transactions: BudgetTransaction[]): void {
@@ -103,9 +130,11 @@ export function createUserDataBundle(
 ): UserDataBundle {
   return {
     ...data,
+    accountBalanceChecks: cloneBalanceChecks(data.accountBalanceChecks),
     categories: cloneCategories(data.categories),
     classificationMemory: cloneMemory(data.classificationMemory),
     exportedAt: new Date().toISOString(),
+    initialAccountBalances: cloneInitialAccountBalances(data.initialAccountBalances),
     tags: normalizeStrings(data.tags),
     trackedAccounts: normalizeStrings(data.trackedAccounts),
     transactions: cloneTransactions(data.transactions),
@@ -114,7 +143,21 @@ export function createUserDataBundle(
 }
 
 export function parseUserDataBundle(json: string): UserDataBundle {
-  const value: unknown = JSON.parse(json);
+  const parsed: unknown = JSON.parse(json);
+  const parsedBundle = parsed as Partial<UserDataBundle>;
+  const accountBalanceChecks = Array.isArray(parsedBundle?.accountBalanceChecks)
+    ? parsedBundle.accountBalanceChecks
+    : [];
+  const value =
+    parsed && typeof parsed === "object"
+      ? {
+          ...parsed,
+          accountBalanceChecks,
+          initialAccountBalances: isInitialAccountBalances(parsedBundle.initialAccountBalances)
+            ? parsedBundle.initialAccountBalances
+            : deriveInitialAccountBalances(accountBalanceChecks),
+        }
+      : parsed;
   if (!isUserDataBundle(value)) {
     throw new Error("Invalid BudgetApp data file.");
   }
@@ -122,9 +165,11 @@ export function parseUserDataBundle(json: string): UserDataBundle {
 }
 
 export function saveUserDataBundle(bundle: UserDataBundle): void {
+  saveAccountBalanceChecks(bundle.accountBalanceChecks);
   saveBudgetTransactions(bundle.transactions);
   saveCategoryCatalog(bundle.categories);
   saveClassificationMemory(bundle.classificationMemory);
+  saveInitialAccountBalances(bundle.initialAccountBalances);
   saveTrackedAccounts(bundle.trackedAccounts);
   saveTagCatalog(bundle.tags);
 }
@@ -159,6 +204,22 @@ function write(key: string, value: unknown): void {
   }
 }
 
+function readRecord<T>(key: string, guard: (value: unknown) => value is T): T | undefined {
+  if (!hasLocalStorage()) {
+    return undefined;
+  }
+  const raw = window.localStorage.getItem(key);
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    const value: unknown = JSON.parse(raw);
+    return guard(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function remove(key: string): void {
   if (hasLocalStorage()) {
     window.localStorage.removeItem(key);
@@ -177,16 +238,47 @@ function isUserDataBundle(value: unknown): value is UserDataBundle {
   return (
     candidate.version === 1 &&
     typeof candidate.exportedAt === "string" &&
+    Array.isArray(candidate.accountBalanceChecks) &&
+    candidate.accountBalanceChecks.every(isAccountBalanceCheck) &&
     Array.isArray(candidate.transactions) &&
     candidate.transactions.every(isBudgetTransaction) &&
     Array.isArray(candidate.categories) &&
     candidate.categories.every(isCategoryDefinition) &&
     Array.isArray(candidate.classificationMemory) &&
     candidate.classificationMemory.every(isClassificationMemoryEntry) &&
+    isInitialAccountBalances(candidate.initialAccountBalances) &&
     Array.isArray(candidate.trackedAccounts) &&
     candidate.trackedAccounts.every(isString) &&
     Array.isArray(candidate.tags) &&
     candidate.tags.every(isString)
+  );
+}
+
+function isAccountBalanceCheck(value: unknown): value is AccountBalanceCheck {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const item = value as AccountBalanceCheck;
+  return (
+    typeof item.id === "string" &&
+    typeof item.accountId === "string" &&
+    typeof item.balanceCents === "number" &&
+    typeof item.date === "string" &&
+    typeof item.source === "string" &&
+    typeof item.sourceSheet === "string" &&
+    typeof item.sourcePeriodIndex === "number" &&
+    typeof item.sourceRowNumber === "number"
+  );
+}
+
+function isInitialAccountBalances(value: unknown): value is Record<string, number> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([accountId, balanceCents]) => accountId.trim().length > 0 && Number.isFinite(balanceCents),
+    )
   );
 }
 
@@ -267,6 +359,36 @@ function cloneTransactions(transactions: BudgetTransaction[]): BudgetTransaction
     customFields: transaction.customFields ? { ...transaction.customFields } : undefined,
     tags: [...transaction.tags],
   }));
+}
+
+function cloneBalanceChecks(checks: AccountBalanceCheck[]): AccountBalanceCheck[] {
+  return checks.map((check) => ({ ...check }));
+}
+
+function cloneInitialAccountBalances(balances: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(balances).map(([accountId, balanceCents]) => [accountId, Math.round(balanceCents)]),
+  );
+}
+
+function deriveInitialAccountBalances(
+  checks: AccountBalanceCheck[],
+): Record<string, number> {
+  const earliestCheckByAccount = new Map<string, AccountBalanceCheck>();
+  for (const check of checks) {
+    const current = earliestCheckByAccount.get(check.accountId);
+    if (
+      !current ||
+      check.sourcePeriodIndex < current.sourcePeriodIndex ||
+      (check.sourcePeriodIndex === current.sourcePeriodIndex &&
+        check.sourceRowNumber < current.sourceRowNumber)
+    ) {
+      earliestCheckByAccount.set(check.accountId, check);
+    }
+  }
+  return Object.fromEntries(
+    [...earliestCheckByAccount.values()].map((check) => [check.accountId, check.balanceCents]),
+  );
 }
 
 function cloneMemory(entries: ClassificationMemoryEntry[]): ClassificationMemoryEntry[] {
