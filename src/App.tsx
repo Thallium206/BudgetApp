@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Tags,
   WalletCards,
@@ -954,6 +955,7 @@ export function App() {
       `${createBudgetExportFileStem()}.csv`,
       new Blob([csv], { type: budgetExportMimeTypes.csv }),
     );
+    setDataTransferMessage("Export CSV téléchargé.");
   }
 
   function exportTransactionsXlsx() {
@@ -962,6 +964,7 @@ export function App() {
       `${createBudgetExportFileStem()}.xlsx`,
       new Blob([copyBytesToArrayBuffer(workbookBytes)], { type: budgetExportMimeTypes.xlsx }),
     );
+    setDataTransferMessage("Export XLSX téléchargé.");
   }
 
   function exportUserData() {
@@ -970,7 +973,7 @@ export function App() {
       `budgetapp-${new Date().toISOString().slice(0, 10)}.budgetapp.json`,
       new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" }),
     );
-    setDataTransferMessage("Private data exported.");
+    setDataTransferMessage("Backup privé téléchargé.");
   }
 
   async function importUserData(file: File | undefined) {
@@ -993,9 +996,9 @@ export function App() {
       }));
       setSelectedCategoryId(bundle.categories[0]?.id ?? "");
       setOverviewFilters(createDefaultOverviewFilters());
-      setDataTransferMessage("Private data imported.");
+      setDataTransferMessage("Backup privé restauré.");
     } catch {
-      setDataTransferMessage("Import failed: invalid BudgetApp data file.");
+      setDataTransferMessage("Import impossible : fichier BudgetApp invalide.");
     }
   }
 
@@ -1229,14 +1232,14 @@ export function App() {
             <WalletCards size={24} />
           </span>
           <div>
-            <p className="eyebrow">BudgetApp local-first</p>
+            <p className="eyebrow">BudgetApp · données locales</p>
             <h1>Ton budget, version application</h1>
           </div>
         </div>
         <div className="header-controls">
           <div className="source-chip">
             <Database aria-hidden="true" size={15} />
-            {formatCount(budgetTransactions.length, "transaction")} · local only
+            {formatCount(budgetTransactions.length, "transaction")} · sauvegarde locale
           </div>
           <nav className="main-nav" aria-label="Navigation principale">
             <NavButton active={activeView === "overview"} icon={<PieChart size={17} />} onClick={() => setActiveView("overview")}>
@@ -1255,7 +1258,9 @@ export function App() {
         </div>
       </header>
 
-      <AccountBalanceStrip balances={accountBalances} onSelectAccount={openAccountTransactions} />
+      {activeView === "overview" || activeView === "graphs" ? (
+        <AccountBalanceStrip balances={accountBalances} onSelectAccount={openAccountTransactions} />
+      ) : null}
 
       {activeView === "overview" ? (
         <OverviewView
@@ -2369,7 +2374,12 @@ function OverviewFilterPanel({
   onResetFilters: () => void;
   report: ExpenseReport;
 }) {
+  const [isExpanded, setIsExpanded] = useState(false);
   const activeFilterCount = countOverviewFilters(filters);
+  const hasNonDefaultFilters = !areOverviewFiltersEqual(
+    filters,
+    createDefaultOverviewFilters(),
+  );
   const categoryOptions = categories
     .filter((category) => availableOptions.categoryIds.has(category.id))
     .map((category) => ({
@@ -2451,18 +2461,30 @@ function OverviewFilterPanel({
           <span>{formatCount(report.rows.length, "catégorie")}</span>
           <button
             className="compact-button"
-            disabled={activeFilterCount === 0}
+            disabled={!hasNonDefaultFilters}
             onClick={onResetFilters}
             type="button"
           >
             <RotateCcw aria-hidden="true" size={16} />
-            Effacer
+            Réinitialiser
+          </button>
+          <button
+            aria-label={`${isExpanded ? "Masquer" : "Afficher"} les filtres (${formatCount(activeFilterCount, "critère")})`}
+            aria-expanded={isExpanded}
+            className="compact-button filter-toggle-button"
+            onClick={() => setIsExpanded((currentValue) => !currentValue)}
+            type="button"
+          >
+            <SlidersHorizontal aria-hidden="true" size={16} />
+            {isExpanded ? "Masquer" : "Afficher"}
+            <span className="filter-count-badge">{activeFilterCount}</span>
           </button>
         </div>
       </div>
 
-      <div className="overview-filter-layout">
-        <div className="overview-filter-row">
+      {isExpanded ? (
+        <div className="overview-filter-layout">
+          <div className="overview-filter-row">
           <OverviewFilterGroup
             emptyText="Aucune année disponible."
             onDeselectAll={() => deselectAllFilter("yearKeys")}
@@ -2490,8 +2512,8 @@ function OverviewFilterPanel({
             selectedValues={filters.accountIds}
             title="Comptes"
           />
-        </div>
-        <div className="overview-filter-row">
+          </div>
+          <div className="overview-filter-row">
           <OverviewFilterGroup
             emptyText="Aucune catégorie disponible."
             onDeselectAll={() => deselectAllFilter("categoryIds")}
@@ -2519,8 +2541,14 @@ function OverviewFilterPanel({
             selectedValues={filters.tags}
             title="Tags"
           />
+          </div>
         </div>
-      </div>
+      ) : (
+        <p className="filter-collapsed-hint">
+          {formatCount(activeFilterCount, "critère actif", "critères actifs")} · affiche les
+          filtres pour modifier le périmètre.
+        </p>
+      )}
     </section>
   );
 }
@@ -2758,7 +2786,7 @@ function CategoryBalanceAlertBanner({ alerts }: { alerts: CategoryBalanceAlert[]
             : "Des catégories surveillées ne sont pas à zéro"}
         </strong>
         <span>
-          {alerts.map((alert) => `${alert.categoryName}: ${formatAmount(alert.balanceCents)}`).join(" · ")}
+          Dans le périmètre sélectionné · {alerts.map((alert) => `${alert.categoryName}: ${formatAmount(alert.balanceCents)}`).join(" · ")}
         </span>
       </div>
     </section>
@@ -4659,6 +4687,7 @@ function CategoriesView({
   transactions: BudgetTransaction[];
 }) {
   const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTab>("categories");
+  const [isResetCategoriesOpen, setIsResetCategoriesOpen] = useState(false);
   const normalizedSearch = normalizeUiSearch(categorySearch);
   const filteredCategories = categories.filter((category) =>
     normalizeUiSearch(
@@ -4921,11 +4950,43 @@ function CategoriesView({
           <p className="eyebrow">Paramétrage local</p>
           <h2>Paramètres</h2>
         </div>
-        <button className="compact-button" onClick={onResetCategories} type="button">
+        <button
+          className="compact-button danger"
+          onClick={() => setIsResetCategoriesOpen(true)}
+          type="button"
+        >
           <RotateCcw aria-hidden="true" size={16} />
           Réinitialiser les catégories
         </button>
       </div>
+
+      {isResetCategoriesOpen ? (
+        <div className="inline-confirmation-panel" role="alert">
+          <div>
+            <strong>Restaurer les catégories par défaut ?</strong>
+            <p>Les catégories personnalisées seront remplacées. Les transactions restent intactes.</p>
+          </div>
+          <div className="inline-confirmation-actions">
+            <button
+              className="secondary-button"
+              onClick={() => setIsResetCategoriesOpen(false)}
+              type="button"
+            >
+              Annuler
+            </button>
+            <button
+              className="delete-transaction-button"
+              onClick={() => {
+                onResetCategories();
+                setIsResetCategoriesOpen(false);
+              }}
+              type="button"
+            >
+              Restaurer
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="settings-tabs" role="tablist" aria-label="Sections des paramètres">
         <SettingsTabButton
@@ -5891,6 +5952,7 @@ function ImportReviewView({
   tagCatalog: string[];
   transferMessage: string;
 }) {
+  const [isResetMemoryOpen, setIsResetMemoryOpen] = useState(false);
   const totalConfirmationCount = importState.memoryEntries.reduce(
     (sum, entry) => sum + entry.confirmationCount,
     0,
@@ -5907,10 +5969,10 @@ function ImportReviewView({
 
       <div className="snapshot-band">
         <div className="snapshot-copy">
-          <p className="eyebrow">Private local storage</p>
-          <h2>Data stays in this browser</h2>
+          <p className="eyebrow">Stockage privé local</p>
+          <h2>Tes données restent dans ce navigateur</h2>
           <p>
-            Export a private backup before clearing browser data or changing devices.
+            Télécharge régulièrement un backup privé, notamment avant de changer d’appareil.
           </p>
         </div>
         <div className="snapshot-actions">
@@ -5919,6 +5981,25 @@ function ImportReviewView({
             Données locales
           </span>
         </div>
+      </div>
+
+      <DataExportPanel
+        categoryCount={categories.length}
+        onExportCsv={onExportCsv}
+        onExportUserData={onExportUserData}
+        onExportXlsx={onExportXlsx}
+        onImportUserData={onImportUserData}
+        tagCount={tagCatalog.length}
+        transactionCount={importedTransactionCount}
+        transferMessage={transferMessage}
+      />
+
+      <div className="section-heading import-section-heading">
+        <div>
+          <p className="eyebrow">Transactions externes</p>
+          <h2>Préparer un nouvel import</h2>
+        </div>
+        <span className="section-note">Les documents restent locaux jusqu’à validation.</span>
       </div>
 
       <div className="import-flow-strip" aria-label="Étapes d'importation">
@@ -5936,17 +6017,6 @@ function ImportReviewView({
       </div>
 
       <DocumentImportPanel documents={importState.documents} onAddDocuments={onAddDocuments} />
-
-      <DataExportPanel
-        categoryCount={categories.length}
-        onExportCsv={onExportCsv}
-        onExportUserData={onExportUserData}
-        onExportXlsx={onExportXlsx}
-        onImportUserData={onImportUserData}
-        tagCount={tagCatalog.length}
-        transactionCount={importedTransactionCount}
-        transferMessage={transferMessage}
-      />
 
       <div className="topbar-actions import-actions">
         <div className="summary-strip" aria-label="Résumé de validation">
@@ -5967,11 +6037,45 @@ function ImportReviewView({
             tone="neutral"
           />
         </div>
-        <button className="compact-button" onClick={onResetMemory} title="Réinitialiser l'historique local" type="button">
+        <button
+          className="compact-button danger"
+          disabled={importState.memoryEntries.length === 0}
+          onClick={() => setIsResetMemoryOpen(true)}
+          title="Réinitialiser la mémoire de classement"
+          type="button"
+        >
           <RotateCcw aria-hidden="true" size={16} />
-          Historique
+          Réinitialiser la mémoire
         </button>
       </div>
+
+      {isResetMemoryOpen ? (
+        <div className="inline-confirmation-panel" role="alert">
+          <div>
+            <strong>Effacer la mémoire de classement ?</strong>
+            <p>Les suggestions apprises seront supprimées. Les transactions restent intactes.</p>
+          </div>
+          <div className="inline-confirmation-actions">
+            <button
+              className="secondary-button"
+              onClick={() => setIsResetMemoryOpen(false)}
+              type="button"
+            >
+              Annuler
+            </button>
+            <button
+              className="delete-transaction-button"
+              onClick={() => {
+                onResetMemory();
+                setIsResetMemoryOpen(false);
+              }}
+              type="button"
+            >
+              Effacer
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {importState.lastLearning ? (
         <div className="learning-banner" role="status">
@@ -6146,7 +6250,7 @@ function DataExportPanel({
       <div className="export-actions">
         <label className="secondary-button export-button">
           <FileUp aria-hidden="true" size={16} />
-          Import backup
+          Restaurer un backup
           <input
             accept=".json,.budgetapp.json,application/json"
             className="visually-hidden"
@@ -6159,11 +6263,10 @@ function DataExportPanel({
         </label>
         <button className="primary-button export-button" onClick={onExportUserData} type="button">
           <FileDown aria-hidden="true" size={16} />
-          Private backup
+          Backup privé
         </button>
         <button
           className="secondary-button export-button"
-          disabled={transactionCount === 0}
           onClick={onExportCsv}
           type="button"
         >
@@ -6172,7 +6275,6 @@ function DataExportPanel({
         </button>
         <button
           className="primary-button export-button"
-          disabled={transactionCount === 0}
           onClick={onExportXlsx}
           type="button"
         >
@@ -6180,7 +6282,12 @@ function DataExportPanel({
           Export XLSX
         </button>
       </div>
-      {transferMessage ? <p role="status">{transferMessage}</p> : null}
+      {transferMessage ? (
+        <p className="export-status-message" role="status">
+          <Check aria-hidden="true" size={16} />
+          {transferMessage}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -6434,7 +6541,12 @@ function NavButton({
   onClick: () => void;
 }) {
   return (
-    <button className={`nav-button ${active ? "is-active" : ""}`} onClick={onClick} type="button">
+    <button
+      aria-current={active ? "page" : undefined}
+      className={`nav-button ${active ? "is-active" : ""}`}
+      onClick={onClick}
+      type="button"
+    >
       {icon}
       {children}
     </button>

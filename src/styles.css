@@ -28,8 +28,27 @@
   text-rendering: optimizeLegibility;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 * {
   box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 .visually-hidden {
@@ -60,6 +79,15 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+.primary-button:active,
+.secondary-button:active,
+.compact-button:active,
+.nav-button:active,
+.account-balance-card:active,
+.settings-tab-button:active {
+  transform: translateY(1px) scale(0.99);
 }
 
 button,
@@ -490,8 +518,27 @@ h3 {
 }
 
 .overview-filter-layout {
+  animation: panel-reveal 180ms ease-out;
   display: grid;
   gap: 12px;
+}
+
+.filter-collapsed-hint {
+  color: var(--muted);
+  font-size: 0.84rem;
+  margin: -4px 0 0;
+}
+
+.filter-toggle-button .filter-count-badge {
+  align-items: center;
+  background: var(--green);
+  border: 0;
+  color: #ffffff;
+  display: inline-flex;
+  justify-content: center;
+  min-height: 22px;
+  min-width: 22px;
+  padding: 2px 6px;
 }
 
 .overview-filter-row {
@@ -1985,6 +2032,58 @@ h3 {
   transform: translateY(-1px);
 }
 
+.compact-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  transform: none;
+}
+
+.compact-button.danger {
+  color: var(--red);
+}
+
+.compact-button.danger:not(:disabled):hover,
+.compact-button.danger:not(:disabled):focus-visible {
+  border-color: #d59a9a;
+  box-shadow: 0 6px 16px rgba(162, 62, 62, 0.12);
+}
+
+.inline-confirmation-panel {
+  align-items: center;
+  animation: panel-reveal 180ms ease-out;
+  background: #fff7f5;
+  border: 1px solid #e3b6b0;
+  border-radius: 8px;
+  color: #762f2f;
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+  padding: 13px 14px;
+}
+
+.inline-confirmation-panel p {
+  color: #86504a;
+  margin: 3px 0 0;
+}
+
+.inline-confirmation-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+@keyframes panel-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .learning-banner {
   align-items: center;
   background: #eef2f8;
@@ -3084,6 +3183,25 @@ textarea {
   gap: 14px;
   grid-template-columns: minmax(260px, 1fr) auto auto;
   padding: 16px;
+}
+
+.export-status-message {
+  align-items: center;
+  background: var(--surface-green);
+  border: 1px solid #b9d9ce;
+  border-radius: 7px;
+  color: var(--green);
+  display: flex;
+  font-size: 0.84rem;
+  font-weight: 800;
+  gap: 8px;
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 9px 11px;
+}
+
+.import-section-heading {
+  margin-top: 8px;
 }
 
 .export-panel-copy {
@@ -4671,5 +4789,35 @@ textarea {
 
   progress::-webkit-progress-bar {
     background: #284139;
+  }
+}
+
+@media (max-width: 820px) {
+  .inline-confirmation-panel {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .inline-confirmation-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .inline-confirmation-panel {
+    background: #2a2018;
+    border-color: #725131;
+    color: #f4b7ad;
+  }
+
+  .inline-confirmation-panel p {
+    color: #d9afa7;
+  }
+
+  .export-status-message {
+    background: #102a23;
+    border-color: #256b59;
+    color: #9bd8c3;
   }
 }
