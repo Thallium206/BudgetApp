@@ -26,6 +26,7 @@ export interface ClassificationMemoryEntry {
   id: string;
   accountId: string;
   amountCents: number;
+  date?: string;
   description: string;
   beneficiary?: string;
   bankReference?: string;
@@ -40,6 +41,7 @@ export interface ImportedTransactionDraft {
   id: string;
   accountId: string;
   amountCents: number;
+  date?: string;
   description: string;
   beneficiary?: string;
   bankReference?: string;
@@ -51,6 +53,7 @@ export interface SimilarityComponent {
     | "account"
     | "sign"
     | "amount"
+    | "date_frequency"
     | "beneficiary"
     | "description"
     | "reference"
@@ -73,6 +76,11 @@ export interface ClassificationSuggestion {
 export interface SuggestionOptions {
   confidenceThreshold?: number;
   closeAmountCents?: number;
+}
+
+export interface CandidateOptions extends SuggestionOptions {
+  limit?: number;
+  minimumConfidence?: number;
 }
 
 export interface ReviewTransactionDraft extends ImportedTransactionDraft {
@@ -115,27 +123,37 @@ export function findClassificationSuggestion(
   memoryEntries: ClassificationMemoryEntry[],
   options: SuggestionOptions = {},
 ): ClassificationSuggestion | undefined {
-  const candidates = memoryEntries
+  const best = findClassificationCandidates(draft, memoryEntries, {
+    ...options,
+    limit: 1,
+    minimumConfidence: options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD,
+  })[0];
+
+  return best;
+}
+
+export function findClassificationCandidates(
+  draft: ImportedTransactionDraft,
+  memoryEntries: ClassificationMemoryEntry[],
+  options: CandidateOptions = {},
+): ClassificationSuggestion[] {
+  const minimumConfidence = options.minimumConfidence ?? 0.35;
+  const limit = Math.max(1, options.limit ?? 6);
+  return memoryEntries
     .map((entry) => scoreCandidate(draft, entry, options))
     .filter((candidate): candidate is CandidateScore => candidate !== undefined)
-    .sort((left, right) => right.confidence - left.confidence);
-
-  const best = candidates[0];
-  const threshold = options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD;
-
-  if (!best || best.confidence < threshold) {
-    return undefined;
-  }
-
-  return {
-    classification: copyReusableClassification(best.entry),
-    confidence: best.confidence,
-    matchedEntryId: best.entry.id,
-    requiresUserConfirmation: true,
-    canPersistWithoutConfirmation: false,
-    reasons: best.reasons,
-    components: best.components,
-  };
+    .filter((candidate) => candidate.confidence >= minimumConfidence)
+    .sort((left, right) => right.confidence - left.confidence)
+    .slice(0, limit)
+    .map((candidate) => ({
+      classification: copyReusableClassification(candidate.entry),
+      confidence: candidate.confidence,
+      matchedEntryId: candidate.entry.id,
+      requiresUserConfirmation: true,
+      canPersistWithoutConfirmation: false,
+      reasons: candidate.reasons,
+      components: candidate.components,
+    }));
 }
 
 export function createReviewDraft(
@@ -184,6 +202,7 @@ export function recordConfirmedClassification(
     const previousEntry = memoryEntries[matchingIndex];
     const learnedEntry: ClassificationMemoryEntry = {
       ...previousEntry,
+      date: confirmedTransaction.date ?? previousEntry.date,
       beneficiary:
         confirmedTransaction.classification.normalizedBeneficiary ??
         confirmedTransaction.beneficiary ??
@@ -243,12 +262,12 @@ function scoreCandidate(
   const reasons: string[] = [];
 
   const accountScore = draft.accountId === entry.accountId ? 1 : 0;
-  components.push({ key: "account", label: "Compte", score: accountScore, weight: 0.18 });
+  components.push({ key: "account", label: "Compte", score: accountScore, weight: 0.12 });
   if (accountScore === 1) {
     reasons.push("Meme compte");
   }
 
-  components.push({ key: "sign", label: "Signe du montant", score: 1, weight: 0.12 });
+  components.push({ key: "sign", label: "Signe du montant", score: 1, weight: 0.04 });
   reasons.push(draftSign === "outflow" ? "Deux sorties d'argent" : "Deux entrees d'argent");
 
   const amountScoreValue = amountScore(
@@ -256,15 +275,26 @@ function scoreCandidate(
     Math.abs(entry.amountCents),
     options.closeAmountCents ?? DEFAULT_CLOSE_AMOUNT_CENTS,
   );
-  components.push({ key: "amount", label: "Montant", score: amountScoreValue, weight: 0.18 });
+  components.push({ key: "amount", label: "Montant", score: amountScoreValue, weight: 0.32 });
   if (amountScoreValue === 1) {
     reasons.push("Montant identique");
   } else if (amountScoreValue >= 0.75) {
     reasons.push("Montant proche");
   }
 
+  const dateFrequency = dateFrequencyScore(draft.date, entry.date);
+  if (dateFrequency) {
+    components.push({
+      key: "date_frequency",
+      label: "Date",
+      score: dateFrequency.score,
+      weight: 0.28,
+    });
+    reasons.push(dateFrequency.reason);
+  }
+
   const beneficiaryScoreValue = beneficiaryScore(draft, entry);
-  const beneficiaryWeight = beneficiaryScoreValue > 0 ? 0.2 : 0.08;
+  const beneficiaryWeight = beneficiaryScoreValue > 0 ? 0.1 : 0.05;
   components.push({
     key: "beneficiary",
     label: "Beneficiaire",
@@ -282,7 +312,7 @@ function scoreCandidate(
     key: "description",
     label: "Description normalisee",
     score: descriptionScoreValue,
-    weight: 0.24,
+    weight: 0.08,
   });
   if (descriptionScoreValue >= 0.85) {
     reasons.push("Description normalisee tres similaire");
@@ -296,7 +326,7 @@ function scoreCandidate(
       key: "reference",
       label: "Reference recurrente",
       score: referenceScoreValue,
-      weight: 0.1,
+      weight: 0.06,
     });
     if (referenceScoreValue === 1) {
       reasons.push("Reference recurrente identique");
@@ -315,9 +345,23 @@ function scoreCandidate(
     reasons.push(`Classement deja confirme ${entry.confirmationCount} fois`);
   }
 
-  const confidence = clamp(baseConfidence + confirmationBoost, 0, 0.99);
+  const hasExactAmountAndDate =
+    amountScoreValue === 1 &&
+    draft.date !== undefined &&
+    draft.date === entry.date;
+  if (hasExactAmountAndDate) {
+    reasons.unshift("Montant et date identiques — correspondance très forte");
+  }
+  const exactAmountAndDateFloor = accountScore === 1 ? 0.97 : 0.92;
+  const confidence = clamp(
+    hasExactAmountAndDate
+      ? Math.max(baseConfidence + confirmationBoost, exactAmountAndDateFloor)
+      : baseConfidence + confirmationBoost,
+    0,
+    0.99,
+  );
 
-  if (confidence < 0.35) {
+  if (confidence < 0.05) {
     return undefined;
   }
 
@@ -448,6 +492,7 @@ function buildMemoryEntryFromConfirmedTransaction(
     id: idFactory?.(transaction) ?? makeStableMemoryId(transaction),
     accountId: transaction.accountId,
     amountCents: transaction.amountCents,
+    date: transaction.date,
     description: transaction.description,
     beneficiary: transaction.classification.normalizedBeneficiary ?? transaction.beneficiary,
     bankReference: transaction.bankReference,
@@ -539,6 +584,70 @@ function amountScore(currentAmount: number, previousAmount: number, closeAmountC
   }
 
   return 0;
+}
+
+function dateFrequencyScore(
+  draftDate: string | undefined,
+  entryDate: string | undefined,
+): { reason: string; score: number } | undefined {
+  const draftParts = parseIsoDateParts(draftDate);
+  const entryParts = parseIsoDateParts(entryDate);
+  if (!draftParts || !entryParts) {
+    return undefined;
+  }
+
+  if (draftDate === entryDate) {
+    return { reason: "Même date d’opération", score: 1 };
+  }
+  if (
+    draftParts.year !== entryParts.year &&
+    draftParts.month === entryParts.month &&
+    draftParts.day === entryParts.day
+  ) {
+    return { reason: "Même échéance annuelle", score: 1 };
+  }
+  if (draftParts.month !== entryParts.month && draftParts.day === entryParts.day) {
+    return { reason: "Même jour du mois", score: 0.98 };
+  }
+
+  const dayOfMonthDifference = Math.abs(draftParts.day - entryParts.day);
+  if (draftParts.month !== entryParts.month && dayOfMonthDifference <= 2) {
+    return { reason: "Échéance mensuelle à quelques jours près", score: 0.78 };
+  }
+
+  const draftTimestamp = Date.UTC(draftParts.year, draftParts.month - 1, draftParts.day);
+  const entryTimestamp = Date.UTC(entryParts.year, entryParts.month - 1, entryParts.day);
+  const dayDifference = Math.round(Math.abs(draftTimestamp - entryTimestamp) / 86_400_000);
+  if (dayDifference > 0 && dayDifference % 7 === 0) {
+    return { reason: "Même jour de la semaine", score: 0.88 };
+  }
+
+  return { reason: "Pas de récurrence calendaire nette", score: 0 };
+}
+
+function parseIsoDateParts(
+  value: string | undefined,
+): { day: number; month: number; year: number } | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return undefined;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const timestamp = Date.UTC(year, month - 1, day);
+  const parsed = new Date(timestamp);
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() + 1 !== month ||
+    parsed.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
+  return { day, month, year };
 }
 
 function beneficiaryScore(draft: ImportedTransactionDraft, entry: ClassificationMemoryEntry): number {

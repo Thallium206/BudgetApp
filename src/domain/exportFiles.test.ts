@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { BudgetTransaction, CategoryDefinition } from "./budgetModel";
 import { createUserDataBundle } from "../modules/userData/userDataStore";
+import type { BudgetTransaction, CategoryDefinition } from "./budgetModel";
 import {
   createPrivateDataCsv,
   createPrivateDataExportModel,
@@ -24,6 +24,7 @@ const transactions: BudgetTransaction[] = [
     amountCents: -6500,
     date: "2026-07-01",
     description: "Cabinet; Example Clinic",
+    originalBankLabel: "PAIEMENT CARTE 01/07 EXAMPLE CLINIC BRUXELLES",
     beneficiary: "Example Clinic",
     categoryId: "sante",
     subcategoryId: "medecin",
@@ -57,6 +58,7 @@ describe("budget export files", () => {
     expect(csv).toContain("[Transactions]");
     expect(csv).toContain("Date;Annee;Mois;Compte");
     expect(csv).toContain('"Cabinet; Example Clinic"');
+    expect(csv).toContain("PAIEMENT CARTE 01/07 EXAMPLE CLINIC BRUXELLES");
     expect(csv).toContain("Santé;Médecin;Medical, Santé");
     expect(csv).toContain("2026-07-01;2026;2026-07;Checking account");
     expect(csv).toContain("$.initialAccountBalances.Checking account;number;250000");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { BudgetTransaction } from "./budgetModel";
 import { buildDailyAccountBalanceTimeline } from "./accountBalanceTimeline";
+import type { BudgetTransaction } from "./budgetModel";
 
 describe("buildDailyAccountBalanceTimeline", () => {
   it("adds signed daily movements to the previous account balance", () => {

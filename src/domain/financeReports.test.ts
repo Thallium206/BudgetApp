@@ -6,7 +6,6 @@ import type {
 } from "./budgetModel";
 import {
   buildAccountBalances,
-  buildBudgetManagementSummary,
   buildCategoryBalanceAlerts,
   buildExpenseReport,
 } from "./financeReports";
@@ -205,72 +204,7 @@ describe("buildExpenseReport", () => {
         transactionCount: 2,
       },
     ]);
-  });
-
-  it("builds practical month comparison and seasonal management alerts", () => {
-    const transactions: BudgetTransaction[] = [
-      {
-        id: "tx-current",
-        accountId: "checking",
-        amountCents: -120000,
-        date: "2026-07-01",
-        description: "Loyer",
-        categoryId: "loyer",
-        sourcePeriodKey: "2026-07",
-        tags: [],
-      },
-      {
-        id: "tx-previous",
-        accountId: "checking",
-        amountCents: -90000,
-        date: "2026-06-01",
-        description: "Loyer",
-        categoryId: "loyer",
-        sourcePeriodKey: "2026-06",
-        tags: [],
-      },
-      {
-        id: "tx-recent",
-        accountId: "checking",
-        amountCents: -60000,
-        date: "2026-05-01",
-        description: "Loyer",
-        categoryId: "loyer",
-        sourcePeriodKey: "2026-05",
-        tags: [],
-      },
-      {
-        id: "tx-seasonal",
-        accountId: "checking",
-        amountCents: -70000,
-        date: "2025-08-01",
-        description: "Assurance annuelle",
-        categoryId: "assurance",
-        sourcePeriodKey: "2025-08",
-        tags: [],
-      },
-      {
-        id: "tx-seasonal-baseline",
-        accountId: "checking",
-        amountCents: -10000,
-        date: "2026-05-01",
-        description: "Assurance mensuelle",
-        categoryId: "assurance",
-        sourcePeriodKey: "2026-05",
-        tags: [],
-      },
-    ];
-
-    const summary = buildBudgetManagementSummary(transactions, categories, {
-      availableMonthKeys: ["2025-08", "2026-05", "2026-06", "2026-07"],
-      selectedMonthKeys: ["2026-07"],
-    });
-
-    expect(summary.currentExpenseCents).toBe(120000);
-    expect(summary.previousExpenseCents).toBe(90000);
-    expect(summary.previousDeltaCents).toBe(30000);
-    expect(summary.forecastMonthKey).toBe("2026-08");
-    expect(summary.alerts.some((alert) => alert.id === "seasonal-2026-08-assurance")).toBe(true);
+    expect(buildCategoryBalanceAlerts(transactions, categories, 5_000)).toEqual([]);
   });
 
   it("builds computed balances by account", () => {

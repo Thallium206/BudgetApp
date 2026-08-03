@@ -1,5 +1,5 @@
-import type { BudgetTransaction, CategoryDefinition } from "./budgetModel";
 import type { UserDataBundle } from "../modules/userData/userDataStore";
+import type { BudgetTransaction, CategoryDefinition } from "./budgetModel";
 
 type CellValue = string | number | boolean | undefined;
 
@@ -19,6 +19,7 @@ interface TransactionExportRow {
   month: string;
   account: string;
   description: string;
+  originalBankLabel: string;
   beneficiary: string;
   amountEur: number;
   amountCents: number;
@@ -73,6 +74,7 @@ export function createPrivateDataExportModel(bundle: UserDataBundle): PrivateDat
           "Mois",
           "Compte",
           "Description",
+          "Libelle bancaire original",
           "Beneficiaire",
           "Montant EUR",
           "Montant cents",
@@ -92,6 +94,7 @@ export function createPrivateDataExportModel(bundle: UserDataBundle): PrivateDat
           row.month,
           row.account,
           row.description,
+          row.originalBankLabel,
           row.beneficiary,
           row.amountEur,
           row.amountCents,
@@ -310,6 +313,7 @@ function buildTransactionExportRows(
         month: transaction.date.slice(0, 7),
         account: transaction.accountId,
         description: transaction.description,
+        originalBankLabel: transaction.originalBankLabel ?? "",
         beneficiary: transaction.beneficiary ?? "",
         amountEur: transaction.amountCents / 100,
         amountCents: transaction.amountCents,

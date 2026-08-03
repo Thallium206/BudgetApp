@@ -1,18 +1,26 @@
 import {
   cloneCategories,
+  cloneMonitoringOptions,
+  defaultMonitoringOptions,
+  sanitizeBudgetTransaction,
   type AccountBalanceCheck,
   type BudgetTransaction,
   type CategoryDefinition,
+  type MonitoringOptions,
+  type ReminderFrequency,
 } from "../../domain/budgetModel";
 import type { ClassificationMemoryEntry } from "../../domain/transactionSimilarity";
 
 const STORAGE_PREFIX = "budget-app.private.v2";
 const storageKeys = {
   accountBalanceChecks: `${STORAGE_PREFIX}.account-balance-checks`,
+  accountNumbers: `${STORAGE_PREFIX}.account-numbers`,
   categories: `${STORAGE_PREFIX}.categories`,
   classificationMemory: `${STORAGE_PREFIX}.classification-memory`,
   initialAccountBalances: `${STORAGE_PREFIX}.initial-account-balances`,
+  monitoringOptions: `${STORAGE_PREFIX}.monitoring-options`,
   tags: `${STORAGE_PREFIX}.tags`,
+  tagReminderFrequencies: `${STORAGE_PREFIX}.tag-reminder-frequencies`,
   trackedAccounts: `${STORAGE_PREFIX}.tracked-accounts`,
   transactions: `${STORAGE_PREFIX}.transactions`,
 } as const;
@@ -23,14 +31,21 @@ const legacyStorageKeys = {
   trackedAccounts: "budget-app.tracked-accounts.v1",
   transactions: "budget-app.transactions.v1",
 } as const;
+const WEB_BOOTSTRAP_MARKER_KEY = `${STORAGE_PREFIX}.bootstrap-id`;
+const WEB_DATA_DIRTY_KEY = `${STORAGE_PREFIX}.has-local-changes`;
+
+initializeBundledWebData();
 
 export interface UserDataBundle {
   accountBalanceChecks: AccountBalanceCheck[];
+  accountNumbers: Record<string, string>;
   categories: CategoryDefinition[];
   classificationMemory: ClassificationMemoryEntry[];
   exportedAt: string;
   initialAccountBalances: Record<string, number>;
+  monitoringOptions: MonitoringOptions;
   tags: string[];
+  tagReminderFrequencies: Record<string, ReminderFrequency>;
   trackedAccounts: string[];
   transactions: BudgetTransaction[];
   version: 1;
@@ -47,6 +62,16 @@ export function loadAccountBalanceChecks(fallback: AccountBalanceCheck[] = []): 
   return cloneBalanceChecks(
     readFirstArray([storageKeys.accountBalanceChecks], isAccountBalanceCheck) ?? fallback,
   );
+}
+
+export function loadAccountNumbers(): Record<string, string> {
+  return normalizeAccountNumbers(
+    readRecord(storageKeys.accountNumbers, isAccountNumbers) ?? {},
+  );
+}
+
+export function saveAccountNumbers(accountNumbers: Record<string, string>): void {
+  write(storageKeys.accountNumbers, normalizeAccountNumbers(accountNumbers));
 }
 
 export function saveAccountBalanceChecks(checks: AccountBalanceCheck[]): void {
@@ -114,6 +139,32 @@ export function saveTagCatalog(tags: string[]): void {
   write(storageKeys.tags, normalizeStrings(tags));
 }
 
+export function loadMonitoringOptions(): MonitoringOptions {
+  return cloneMonitoringOptions(
+    readRecord(storageKeys.monitoringOptions, isMonitoringOptions) ??
+      defaultMonitoringOptions,
+  );
+}
+
+export function saveMonitoringOptions(options: MonitoringOptions): void {
+  write(storageKeys.monitoringOptions, cloneMonitoringOptions(options));
+}
+
+export function loadTagReminderFrequencies(): Record<string, ReminderFrequency> {
+  return normalizeTagReminderFrequencies(
+    readRecord(storageKeys.tagReminderFrequencies, isTagReminderFrequencies) ?? {},
+  );
+}
+
+export function saveTagReminderFrequencies(
+  frequencies: Record<string, ReminderFrequency>,
+): void {
+  write(
+    storageKeys.tagReminderFrequencies,
+    normalizeTagReminderFrequencies(frequencies),
+  );
+}
+
 export function loadTrackedAccounts(fallback: string[]): string[] {
   return normalizeStrings(
     readFirstArray([storageKeys.trackedAccounts, legacyStorageKeys.trackedAccounts], isString) ??
@@ -125,17 +176,26 @@ export function saveTrackedAccounts(accounts: string[]): void {
   write(storageKeys.trackedAccounts, normalizeStrings(accounts));
 }
 
-export function createUserDataBundle(
-  data: Omit<UserDataBundle, "exportedAt" | "version">,
-): UserDataBundle {
+type UserDataBundleInput = Omit<
+  UserDataBundle,
+  "accountNumbers" | "exportedAt" | "monitoringOptions" | "tagReminderFrequencies" | "version"
+> &
+  Partial<Pick<UserDataBundle, "accountNumbers" | "monitoringOptions" | "tagReminderFrequencies">>;
+
+export function createUserDataBundle(data: UserDataBundleInput): UserDataBundle {
   return {
     ...data,
     accountBalanceChecks: cloneBalanceChecks(data.accountBalanceChecks),
+    accountNumbers: normalizeAccountNumbers(data.accountNumbers ?? {}),
     categories: cloneCategories(data.categories),
     classificationMemory: cloneMemory(data.classificationMemory),
     exportedAt: new Date().toISOString(),
     initialAccountBalances: cloneInitialAccountBalances(data.initialAccountBalances),
+    monitoringOptions: cloneMonitoringOptions(data.monitoringOptions),
     tags: normalizeStrings(data.tags),
+    tagReminderFrequencies: normalizeTagReminderFrequencies(
+      data.tagReminderFrequencies ?? {},
+    ),
     trackedAccounts: normalizeStrings(data.trackedAccounts),
     transactions: cloneTransactions(data.transactions),
     version: 1,
@@ -153,9 +213,20 @@ export function parseUserDataBundle(json: string): UserDataBundle {
       ? {
           ...parsed,
           accountBalanceChecks,
+          accountNumbers: isAccountNumbers(parsedBundle.accountNumbers)
+            ? parsedBundle.accountNumbers
+            : {},
           initialAccountBalances: isInitialAccountBalances(parsedBundle.initialAccountBalances)
             ? parsedBundle.initialAccountBalances
             : deriveInitialAccountBalances(accountBalanceChecks),
+          monitoringOptions: isMonitoringOptions(parsedBundle.monitoringOptions)
+            ? parsedBundle.monitoringOptions
+            : defaultMonitoringOptions,
+          tagReminderFrequencies: isTagReminderFrequencies(
+            parsedBundle.tagReminderFrequencies,
+          )
+            ? parsedBundle.tagReminderFrequencies
+            : {},
         }
       : parsed;
   if (!isUserDataBundle(value)) {
@@ -166,12 +237,27 @@ export function parseUserDataBundle(json: string): UserDataBundle {
 
 export function saveUserDataBundle(bundle: UserDataBundle): void {
   saveAccountBalanceChecks(bundle.accountBalanceChecks);
+  saveAccountNumbers(bundle.accountNumbers);
   saveBudgetTransactions(bundle.transactions);
   saveCategoryCatalog(bundle.categories);
   saveClassificationMemory(bundle.classificationMemory);
   saveInitialAccountBalances(bundle.initialAccountBalances);
+  saveMonitoringOptions(bundle.monitoringOptions);
   saveTrackedAccounts(bundle.trackedAccounts);
   saveTagCatalog(bundle.tags);
+  saveTagReminderFrequencies(bundle.tagReminderFrequencies);
+}
+
+export function restoreUserDataBundle(bundle: UserDataBundle): void {
+  saveUserDataBundle(bundle);
+}
+
+export function getUserDataFilePath(): string | undefined {
+  return undefined;
+}
+
+export function getUserDataStorageError(): string {
+  return "";
 }
 
 function readFirstArray<T>(
@@ -201,6 +287,7 @@ function readFirstArray<T>(
 function write(key: string, value: unknown): void {
   if (hasLocalStorage()) {
     window.localStorage.setItem(key, JSON.stringify(value));
+    window.localStorage.setItem(WEB_DATA_DIRTY_KEY, "1");
   }
 }
 
@@ -223,11 +310,82 @@ function readRecord<T>(key: string, guard: (value: unknown) => value is T): T | 
 function remove(key: string): void {
   if (hasLocalStorage()) {
     window.localStorage.removeItem(key);
+    window.localStorage.setItem(WEB_DATA_DIRTY_KEY, "1");
   }
 }
 
 function hasLocalStorage(): boolean {
   return typeof window !== "undefined" && "localStorage" in window;
+}
+
+function initializeBundledWebData(): void {
+  if (typeof window === "undefined" || !hasLocalStorage()) {
+    return;
+  }
+
+  const bootstrapWindow = window as typeof window & {
+    __BUDGETAPP_INITIAL_DATA_BASE64__?: string;
+    __BUDGETAPP_INITIAL_DATA_ID__?: string;
+  };
+  const encodedBundle = bootstrapWindow.__BUDGETAPP_INITIAL_DATA_BASE64__;
+  if (!encodedBundle) {
+    return;
+  }
+
+  try {
+    const bytes = Uint8Array.from(window.atob(encodedBundle), (character) =>
+      character.charCodeAt(0),
+    );
+    const bundle = parseUserDataBundle(new TextDecoder().decode(bytes));
+    const bootstrapId =
+      bootstrapWindow.__BUDGETAPP_INITIAL_DATA_ID__ ??
+      `${bundle.exportedAt}:${bundle.transactions.length}`;
+    if (window.localStorage.getItem(WEB_BOOTSTRAP_MARKER_KEY) === bootstrapId) {
+      return;
+    }
+    if (window.localStorage.getItem(WEB_DATA_DIRTY_KEY) === "1") {
+      return;
+    }
+
+    window.localStorage.setItem(
+      storageKeys.accountBalanceChecks,
+      JSON.stringify(bundle.accountBalanceChecks),
+    );
+    window.localStorage.setItem(
+      storageKeys.accountNumbers,
+      JSON.stringify(bundle.accountNumbers),
+    );
+    window.localStorage.setItem(storageKeys.categories, JSON.stringify(bundle.categories));
+    window.localStorage.setItem(
+      storageKeys.classificationMemory,
+      JSON.stringify(bundle.classificationMemory),
+    );
+    window.localStorage.setItem(
+      storageKeys.initialAccountBalances,
+      JSON.stringify(bundle.initialAccountBalances),
+    );
+    window.localStorage.setItem(
+      storageKeys.monitoringOptions,
+      JSON.stringify(bundle.monitoringOptions),
+    );
+    window.localStorage.setItem(storageKeys.tags, JSON.stringify(bundle.tags));
+    window.localStorage.setItem(
+      storageKeys.tagReminderFrequencies,
+      JSON.stringify(bundle.tagReminderFrequencies),
+    );
+    window.localStorage.setItem(
+      storageKeys.trackedAccounts,
+      JSON.stringify(bundle.trackedAccounts),
+    );
+    window.localStorage.setItem(
+      storageKeys.transactions,
+      JSON.stringify(bundle.transactions),
+    );
+    window.localStorage.setItem(WEB_BOOTSTRAP_MARKER_KEY, bootstrapId);
+    window.localStorage.removeItem(WEB_DATA_DIRTY_KEY);
+  } catch (error) {
+    console.warn("Impossible d'initialiser les données web intégrées.", error);
+  }
 }
 
 function isUserDataBundle(value: unknown): value is UserDataBundle {
@@ -240,6 +398,7 @@ function isUserDataBundle(value: unknown): value is UserDataBundle {
     typeof candidate.exportedAt === "string" &&
     Array.isArray(candidate.accountBalanceChecks) &&
     candidate.accountBalanceChecks.every(isAccountBalanceCheck) &&
+    isAccountNumbers(candidate.accountNumbers) &&
     Array.isArray(candidate.transactions) &&
     candidate.transactions.every(isBudgetTransaction) &&
     Array.isArray(candidate.categories) &&
@@ -247,10 +406,12 @@ function isUserDataBundle(value: unknown): value is UserDataBundle {
     Array.isArray(candidate.classificationMemory) &&
     candidate.classificationMemory.every(isClassificationMemoryEntry) &&
     isInitialAccountBalances(candidate.initialAccountBalances) &&
+    isMonitoringOptions(candidate.monitoringOptions) &&
     Array.isArray(candidate.trackedAccounts) &&
     candidate.trackedAccounts.every(isString) &&
     Array.isArray(candidate.tags) &&
-    candidate.tags.every(isString)
+    candidate.tags.every(isString) &&
+    isTagReminderFrequencies(candidate.tagReminderFrequencies)
   );
 }
 
@@ -282,6 +443,73 @@ function isInitialAccountBalances(value: unknown): value is Record<string, numbe
   );
 }
 
+function isAccountNumbers(value: unknown): value is Record<string, string> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([accountId, accountNumber]) =>
+        accountId.trim().length > 0 && typeof accountNumber === "string",
+    )
+  );
+}
+
+function isMonitoringOptions(value: unknown): value is MonitoringOptions {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const options = value as Partial<MonitoringOptions>;
+  return (
+    (options.annualReminderLeadDays === undefined ||
+      typeof options.annualReminderLeadDays === "number") &&
+    typeof options.averageMonthCount === "number" &&
+    (options.balanceAlertToleranceCents === undefined ||
+      typeof options.balanceAlertToleranceCents === "number") &&
+    Array.isArray(options.ignoredIrregularCategoryIds) &&
+    options.ignoredIrregularCategoryIds.every(isString) &&
+    Array.isArray(options.ignoredIrregularTags) &&
+    options.ignoredIrregularTags.every(isString) &&
+    (options.largeMovementAlertsEnabled === undefined ||
+      typeof options.largeMovementAlertsEnabled === "boolean") &&
+    typeof options.largeMovementThresholdCents === "number" &&
+    (options.maxDisplayedAlerts === undefined ||
+      typeof options.maxDisplayedAlerts === "number") &&
+    (options.monthlyReminderLeadDays === undefined ||
+      typeof options.monthlyReminderLeadDays === "number") &&
+    (options.overrunAlertsEnabled === undefined ||
+      typeof options.overrunAlertsEnabled === "boolean") &&
+    typeof options.overrunMinimumCents === "number" &&
+    typeof options.overrunPercent === "number" &&
+    (options.reminderAlertsEnabled === undefined ||
+      typeof options.reminderAlertsEnabled === "boolean") &&
+    (options.weeklyReminderLeadDays === undefined ||
+      typeof options.weeklyReminderLeadDays === "number")
+  );
+}
+
+function isReminderFrequency(value: unknown): value is ReminderFrequency {
+  return (
+    value === "none" ||
+    value === "weekly" ||
+    value === "monthly" ||
+    value === "annual"
+  );
+}
+
+function isTagReminderFrequencies(
+  value: unknown,
+): value is Record<string, ReminderFrequency> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([tag, frequency]) => tag.trim().length > 0 && isReminderFrequency(frequency),
+    )
+  );
+}
+
 function isBudgetTransaction(value: unknown): value is BudgetTransaction {
   if (!value || typeof value !== "object") {
     return false;
@@ -293,6 +521,8 @@ function isBudgetTransaction(value: unknown): value is BudgetTransaction {
     typeof item.amountCents === "number" &&
     typeof item.date === "string" &&
     typeof item.description === "string" &&
+    (item.originalBankLabel === undefined || typeof item.originalBankLabel === "string") &&
+    (item.beneficiary === undefined || typeof item.beneficiary === "string") &&
     typeof item.categoryId === "string" &&
     Array.isArray(item.tags) &&
     item.tags.every(isString)
@@ -309,12 +539,16 @@ function isCategoryDefinition(value: unknown): value is CategoryDefinition {
     typeof item.name === "string" &&
     typeof item.color === "string" &&
     typeof item.archived === "boolean" &&
+    (item.reminderFrequency === undefined ||
+      isReminderFrequency(item.reminderFrequency)) &&
     Array.isArray(item.subcategories) &&
     item.subcategories.every(
       (subcategory) =>
         typeof subcategory.id === "string" &&
         typeof subcategory.name === "string" &&
-        typeof subcategory.archived === "boolean",
+        typeof subcategory.archived === "boolean" &&
+        (subcategory.reminderFrequency === undefined ||
+          isReminderFrequency(subcategory.reminderFrequency)),
     )
   );
 }
@@ -328,6 +562,7 @@ function isClassificationMemoryEntry(value: unknown): value is ClassificationMem
     typeof item.id === "string" &&
     typeof item.accountId === "string" &&
     typeof item.amountCents === "number" &&
+    (item.date === undefined || typeof item.date === "string") &&
     typeof item.description === "string" &&
     typeof item.confirmationCount === "number" &&
     typeof item.confirmedAt === "string" &&
@@ -354,11 +589,7 @@ function normalizeStrings(values: string[]): string[] {
 }
 
 function cloneTransactions(transactions: BudgetTransaction[]): BudgetTransaction[] {
-  return transactions.map((transaction) => ({
-    ...transaction,
-    customFields: transaction.customFields ? { ...transaction.customFields } : undefined,
-    tags: [...transaction.tags],
-  }));
+  return transactions.map(sanitizeBudgetTransaction);
 }
 
 function cloneBalanceChecks(checks: AccountBalanceCheck[]): AccountBalanceCheck[] {
@@ -368,6 +599,29 @@ function cloneBalanceChecks(checks: AccountBalanceCheck[]): AccountBalanceCheck[
 function cloneInitialAccountBalances(balances: Record<string, number>): Record<string, number> {
   return Object.fromEntries(
     Object.entries(balances).map(([accountId, balanceCents]) => [accountId, Math.round(balanceCents)]),
+  );
+}
+
+function normalizeAccountNumbers(
+  accountNumbers: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(accountNumbers)
+      .map(([accountId, accountNumber]) => [
+        accountId.trim(),
+        accountNumber.replace(/\s+/g, " ").trim(),
+      ] as const)
+      .filter(([accountId, accountNumber]) => Boolean(accountId && accountNumber)),
+  );
+}
+
+function normalizeTagReminderFrequencies(
+  frequencies: Record<string, ReminderFrequency>,
+): Record<string, ReminderFrequency> {
+  return Object.fromEntries(
+    Object.entries(frequencies)
+      .map(([tag, frequency]) => [tag.replace(/\s+/g, " ").trim(), frequency] as const)
+      .filter(([tag]) => Boolean(tag)),
   );
 }
 

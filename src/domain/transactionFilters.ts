@@ -1,4 +1,5 @@
 import type { BudgetTransaction, CategoryDefinition } from "./budgetModel";
+import { buildAmountSearchTerms, normalizeSearchText } from "./textNormalization";
 
 export type TransactionSortKey = "date" | "month" | "description" | "category" | "account" | "amount";
 export type SortDirection = "asc" | "desc";
@@ -171,6 +172,7 @@ function matchesSearch(transaction: EnrichedBudgetTransaction, normalizedSearch:
       transaction.categoryName,
       transaction.subcategoryName ?? "",
       transaction.tags.join(" "),
+      buildAmountSearchTerms(transaction.amountCents),
     ].join(" "),
   );
 
@@ -178,11 +180,7 @@ function matchesSearch(transaction: EnrichedBudgetTransaction, normalizedSearch:
 }
 
 function normalizeSearch(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .trim();
+  return normalizeSearchText(value);
 }
 
 function getTransactionMonthKey(transaction: BudgetTransaction): string {

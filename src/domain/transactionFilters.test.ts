@@ -94,6 +94,23 @@ describe("transaction filters", () => {
     ).not.toContain("tx-income");
   });
 
+  it("finds amounts with a comma, a dot, no grouping, or digit-grouping spaces", () => {
+    const enriched = enrichTransactions(transactions, categories);
+    const search = (value: string) =>
+      filterAndSortTransactions(
+        enriched,
+        { ...defaultTransactionFilters, search: value },
+        { key: "date", direction: "desc" },
+      ).map((transaction) => transaction.id);
+
+    expect(search("820,00")).toEqual(["tx-june-loyer"]);
+    expect(search("820.00")).toEqual(["tx-june-loyer"]);
+    expect(search("-820")).toEqual(["tx-june-loyer"]);
+    expect(search("2700")).toEqual(["tx-income"]);
+    expect(search("2 700,00")).toEqual(["tx-income"]);
+    expect(search("2.700,00")).toEqual([]);
+  });
+
   it("sorts by signed amount and exposes months newest first", () => {
     const enriched = enrichTransactions(transactions, categories);
     const sortedDescending = filterAndSortTransactions(

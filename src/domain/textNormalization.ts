@@ -28,6 +28,46 @@ export function removeDiacritics(value: string): string {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "");
 }
 
+/**
+ * Normalizes free-text searches while accepting spaces as optional digit grouping.
+ * Dots and commas are deliberately preserved because both are valid decimal separators.
+ */
+export function normalizeSearchText(value: string): string {
+  return removeDiacritics(value)
+    .toLowerCase()
+    .replace(/(\d)[\s\u00a0\u202f]+(?=\d)/g, "$1")
+    .trim();
+}
+
+/**
+ * Produces searchable, ungrouped amount spellings. For example, -123456 cents
+ * yields -1234,56, -1234.56 and their unsigned equivalents.
+ */
+export function buildAmountSearchTerms(amountCents: number): string {
+  const absoluteCents = Math.abs(Math.round(amountCents));
+  const units = Math.floor(absoluteCents / 100);
+  const cents = absoluteCents % 100;
+  const fraction = String(cents).padStart(2, "0");
+  const unsignedTerms = new Set([
+    String(units),
+    `${units},${fraction}`,
+    `${units}.${fraction}`,
+  ]);
+
+  if (cents !== 0 && fraction.endsWith("0")) {
+    unsignedTerms.add(`${units},${fraction[0]}`);
+    unsignedTerms.add(`${units}.${fraction[0]}`);
+  }
+
+  const terms = [...unsignedTerms];
+  if (amountCents < 0) {
+    terms.push(...[...unsignedTerms].map((term) => `-${term}`));
+  } else if (amountCents > 0) {
+    terms.push(...[...unsignedTerms].map((term) => `+${term}`));
+  }
+  return terms.join(" ");
+}
+
 export function normalizeLabel(value: string): string {
   return tokenize(value, { removeBankWords: false }).join(" ");
 }
@@ -103,4 +143,3 @@ export function containsAllTokens(source: string, expected: string): boolean {
   const expectedTokens = tokenize(expected, { removeBankWords: false });
   return expectedTokens.length > 0 && expectedTokens.every((token) => sourceTokens.has(token));
 }
-

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   confirmReviewDraft,
   createReviewDraft,
+  findClassificationCandidates,
   findClassificationSuggestion,
   recordConfirmedClassification,
   type ClassificationMemoryEntry,
@@ -58,6 +59,40 @@ describe("findClassificationSuggestion", () => {
     };
 
     expect(findClassificationSuggestion(draft, [exampleClinicMemory])).toBeUndefined();
+  });
+
+  it("treats an identical amount and date as a very strong match", () => {
+    const candidates = findClassificationCandidates(
+      {
+        id: "same-amount-and-date",
+        accountId: "checking",
+        amountCents: -6500,
+        date: "2026-07-15",
+        description: "LIBELLE IMPORT TRES DIFFERENT",
+      },
+      [
+        {
+          ...exampleClinicMemory,
+          date: "2026-07-15",
+          description: "ANCIEN LIBELLE SANS MOT COMMUN",
+        },
+      ],
+      { minimumConfidence: 0.05 },
+    );
+
+    expect(candidates[0].confidence).toBeGreaterThanOrEqual(0.97);
+    expect(candidates[0].reasons).toContain(
+      "Montant et date identiques — correspondance très forte",
+    );
+    expect(
+      candidates[0].components.find((component) => component.key === "amount")
+        ?.weight,
+    ).toBe(0.32);
+    expect(
+      candidates[0].components.find(
+        (component) => component.key === "date_frequency",
+      )?.weight,
+    ).toBe(0.28);
   });
 
   it("uses explicit recurring references as a high-confidence signal", () => {
@@ -192,6 +227,77 @@ describe("findClassificationSuggestion", () => {
 
     expect(findClassificationSuggestion(draft, [exampleClinicMemory])).toBeUndefined();
   });
+
+  it("returns the strongest low-confidence candidates for manual comparison", () => {
+    const draft: ImportedTransactionDraft = {
+      id: "manual-comparison",
+      accountId: "checking",
+      amountCents: -6600,
+      description: "PAIEMENT CLINIC SAMPLETOWN",
+    };
+    const weakerMemory: ClassificationMemoryEntry = {
+      ...exampleClinicMemory,
+      id: "weaker-candidate",
+      amountCents: -12000,
+      description: "AUTRE CLINIC",
+      confirmationCount: 1,
+    };
+
+    const candidates = findClassificationCandidates(
+      draft,
+      [weakerMemory, exampleClinicMemory],
+      { limit: 2, minimumConfidence: 0.05 },
+    );
+
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0].confidence).toBeGreaterThanOrEqual(candidates[1].confidence);
+    expect(candidates.map((candidate) => candidate.matchedEntryId)).toContain(
+      "weaker-candidate",
+    );
+  });
+
+  it.each([
+    {
+      draftDate: "2026-07-21",
+      entryDate: "2025-07-21",
+      reason: "Même échéance annuelle",
+      score: 1,
+    },
+    {
+      draftDate: "2026-08-21",
+      entryDate: "2026-07-21",
+      reason: "Même jour du mois",
+      score: 0.98,
+    },
+    {
+      draftDate: "2026-07-28",
+      entryDate: "2026-07-21",
+      reason: "Même jour de la semaine",
+      score: 0.88,
+    },
+  ])(
+    "scores recurring calendar pattern: $reason",
+    ({ draftDate, entryDate, reason, score }) => {
+      const candidates = findClassificationCandidates(
+        {
+          id: "dated-import",
+          accountId: "checking",
+          amountCents: -6500,
+          date: draftDate,
+          description: "CABINET EXAMPLE CLINIC",
+        },
+        [{ ...exampleClinicMemory, date: entryDate }],
+        { minimumConfidence: 0.35 },
+      );
+
+      expect(candidates[0].reasons).toContain(reason);
+      expect(
+        candidates[0].components.find(
+          (component) => component.key === "date_frequency",
+        )?.score,
+      ).toBe(score);
+    },
+  );
 });
 
 describe("review flow", () => {
