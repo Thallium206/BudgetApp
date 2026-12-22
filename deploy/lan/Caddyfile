@@ -1,0 +1,10 @@
+{
+    auto_https disable_redirects
+}
+
+https://192.168.0.36 {
+    tls internal
+    @outside not remote_ip 192.168.0.0/24
+    respond @outside "Accès réservé au réseau local" 403
+    reverse_proxy budgetapp:3001
+}

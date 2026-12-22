@@ -1,0 +1,26 @@
+/* Keep browser-native controls in the same theme as the app. */
+:root {
+  color-scheme: light;
+}
+
+button,
+input,
+select,
+textarea {
+  color-scheme: inherit;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+  }
+}
+
+@media (forced-colors: active) {
+  button,
+  input,
+  select,
+  textarea {
+    forced-color-adjust: auto;
+  }
+}

@@ -1,0 +1,4 @@
+# Replace with the domain configured in APP_ORIGIN.
+budget.example.com {
+    reverse_proxy 127.0.0.1:3001
+}

@@ -1,0 +1,26 @@
+.storage-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 24px;
+  font-size: 13px;
+  border-bottom: 1px solid #879b8b;
+  background: var(--surface, #f4f5f2);
+  color: var(--text, #18231c);
+}
+.storage-status button {
+  font: inherit;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.storage-status--error,
+.storage-status--conflict {
+  background: #fff0d5;
+  color: #623b00;
+}
+.startup-screen {
+  max-width: 640px;
+  margin: 12vh auto;
+  padding: 24px;
+}

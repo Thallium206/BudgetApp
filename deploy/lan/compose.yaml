@@ -1,0 +1,18 @@
+# Use together with the root compose.yaml, with project name budgetapp.
+services:
+  budgetapp:
+    image: ${BUDGETAPP_IMAGE:?Image built by update.sh}
+    environment:
+      APP_ORIGIN: https://192.168.0.36
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "192.168.0.36:443:443"
+    volumes:
+      - ./deploy/lan/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  caddy-data:
+  caddy-config:

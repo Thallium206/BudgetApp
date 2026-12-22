@@ -1,0 +1,20 @@
+node_modules/
+dist/
+release/
+web-release/
+coverage/
+.codex-tmp/
+.env
+.env.*
+!.env.example
+!Linux/.env.example
+dev-server*.log
+
+# Private user data and local backups
+private-data/
+user-data/
+data/
+*.budgetapp.json
+*.dodo
+backups/
+transactions_budget_*.csv

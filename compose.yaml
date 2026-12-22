@@ -1,0 +1,14 @@
+services:
+  budgetapp:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:?Définir APP_ORIGIN dans .env}
+      BUDGETAPP_USER: ${BUDGETAPP_USER:-budget}
+      BUDGETAPP_PASSWORD: ${BUDGETAPP_PASSWORD:?Définir BUDGETAPP_PASSWORD dans .env}
+    volumes:
+      - budget-data:/app/data
+volumes:
+  budget-data:

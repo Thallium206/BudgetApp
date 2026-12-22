@@ -1,0 +1,16 @@
+.git
+node_modules
+dist
+.env
+.env.*
+data
+backups
+old
+private-data
+user-data
+.codex-tmp
+BudgetApp.html
+*.dodo
+*.sqlite*
+tests
+docs
