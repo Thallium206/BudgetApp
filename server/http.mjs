@@ -97,6 +97,24 @@ export function createBudgetServer(database, config) {
       }
       if (url.pathname === "/api/budget" && req.method === "GET")
         return send(res, 200, database.read());
+      if (url.pathname === "/api/notes" && req.method === "GET")
+        return send(res, 200, database.notes.read());
+      if (
+        ["/api/notes", "/api/notes/import"].includes(url.pathname) &&
+        req.method === "PUT"
+      ) {
+        const input = await body(req);
+        try {
+          const state = url.pathname.endsWith("/import")
+            ? database.notes.importLegacy(input?.notes)
+            : database.notes.save(input?.notes, input?.revision);
+          return send(res, 200, state);
+        } catch (error) {
+          return send(res, error.status === 409 ? 409 : 400, {
+            error: error.message,
+          });
+        }
+      }
       if (url.pathname === "/api/budget" && req.method === "PUT") {
         const input = await body(req);
         try {

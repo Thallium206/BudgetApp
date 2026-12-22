@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { validateBundle } from "./validation.mjs";
+import { openNotesStore } from "./notes.mjs";
 
 const collections = {
   transactions: "transactions",
@@ -100,6 +101,7 @@ export function openBudgetDatabase(filename) {
     }
   }
   return {
+    notes: openNotesStore(db),
     read,
     save,
     close: () => db.close(),

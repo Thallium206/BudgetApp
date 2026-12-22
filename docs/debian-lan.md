@@ -103,6 +103,8 @@ https://caddyserver.com/docs/automatic-https#local-https.
 
 Le volume Docker `budgetapp_budget-data` conserve SQLite et les exports
 `backups/*.dodo`. Ne jamais supprimer les volumes lors d'une mise à jour.
+Les nouveaux déploiements ajoutent également une sauvegarde complète
+`backups/*.sqlite`, qui comprend le [carnet partagé](notes.md) et son registre de migration.
 Ces sauvegardes sont sur le même serveur : en copier régulièrement sur un autre
 support. Le volume `budgetapp_caddy-data` conserve l'autorité locale.
 

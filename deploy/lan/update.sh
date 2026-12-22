@@ -33,14 +33,19 @@ if [[ -n "$previous" ]]; then
   # Consistent logical export while SQLite remains open. Never overwrite backups.
   compose "$previous" exec -T budgetapp node --input-type=module -e '
     import {mkdirSync, writeFileSync} from "node:fs";
+    import {DatabaseSync, backup} from "node:sqlite";
     import {openBudgetDatabase} from "./server/database.mjs";
+    const directory = process.env.DATA_DIR + "/backups";
+    mkdirSync(directory, {recursive:true, mode:0o700});
+    const prefix = directory + "/" + Date.now();
+    const snapshot = new DatabaseSync(process.env.DATA_DIR + "/budget.sqlite");
+    try { await backup(snapshot, prefix + ".sqlite"); }
+    finally { snapshot.close(); }
     const db = openBudgetDatabase(process.env.DATA_DIR + "/budget.sqlite");
     try {
       const {bundle} = db.read();
       if (bundle) {
-        const directory = process.env.DATA_DIR + "/backups";
-        mkdirSync(directory, {recursive:true, mode:0o700});
-        writeFileSync(directory + "/" + Date.now() + ".dodo",
+        writeFileSync(prefix + ".dodo",
           JSON.stringify(bundle), {flag:"wx", mode:0o600});
       }
     } finally { db.close(); }
