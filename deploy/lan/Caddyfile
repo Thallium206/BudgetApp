@@ -1,5 +1,6 @@
 {
     auto_https disable_redirects
+    default_sni 192.168.0.36
 }
 
 https://192.168.0.36 {

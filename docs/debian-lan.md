@@ -1,5 +1,29 @@
 # Debian : serveur privé et mises à jour Git
 
+## Utilisation quotidienne
+
+Adresse du serveur : `https://192.168.0.36`. Le compte applicatif est `budget` ;
+son mot de passe est distinct du compte SSH. Sur le PC ayant effectué
+l'installation, les accès et le certificat public sont conservés dans le dossier
+local `private-data/server-setup`, exclu de Git.
+
+Pour publier une modification depuis le PC, vérifier les fichiers modifiés,
+créer un commit puis envoyer la branche `main` (`git push origin main`). La simple
+sauvegarde d'un fichier dans l'éditeur ne déclenche pas de déploiement. Le serveur
+vérifie GitHub environ toutes les cinq minutes, puis prend le temps nécessaire
+pour compiler et tester. Recharger la page après la mise à jour.
+
+Les saisies quotidiennes doivent se faire sur le serveur. L'instance
+`http://127.0.0.1:3001` conserve sa propre copie du budget pour le développement.
+Le code est partagé par Git, les bases de données ne sont pas synchronisées.
+
+Sur un autre appareil du réseau, installer le certificat public de l'autorité
+locale avant d'ouvrir l'adresse HTTPS. Ne pas contourner les alertes du navigateur.
+Réserver l'adresse `192.168.0.36` pour ce serveur dans la configuration DHCP de la
+box si elle n'est pas déjà fixe.
+
+## Configuration
+
 Configuration préparée pour `192.168.0.36`, réseau `192.168.0.0/24`, dépôt
 `Thallium206/BudgetApp`, branche `main`. Elle n'est pas activée automatiquement
 par la présence de ces fichiers. Aucun mot de passe SSH n'est conservé ici.
