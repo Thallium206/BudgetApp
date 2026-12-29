@@ -264,15 +264,25 @@ export function App() {
     transactions: budgetTransactions,
     categories,
   });
+  const importComparisonsNeedRefresh = useRef(false);
   useEffect(() => {
+    // Defer external edits until the import is visible; confirmations should not
+    // rescore the entire document against the entire budget on every click.
+    if (activeView !== "imports") {
+      importComparisonsNeedRefresh.current = true;
+      return;
+    }
     const previous = previousImportSources.current;
     previousImportSources.current = {
       transactions: budgetTransactions,
       categories,
     };
+    const needsRefresh = importComparisonsNeedRefresh.current;
+    importComparisonsNeedRefresh.current = false;
     if (
-      previous.transactions === budgetTransactions &&
-      previous.categories === categories
+      !needsRefresh ||
+      (previous.transactions === budgetTransactions &&
+        previous.categories === categories)
     )
       return;
     setImportState((state) =>
@@ -284,7 +294,7 @@ export function App() {
         categories,
       ),
     );
-  }, [budgetTransactions, categories]);
+  }, [activeView, budgetTransactions, categories]);
   const [selectedImportId, setSelectedImportId] = useState("");
   const [selectedCategoryId, setSelectedCategoryId] = useState(
     demoCategories[0]?.id ?? "",
