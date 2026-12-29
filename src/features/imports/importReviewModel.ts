@@ -40,6 +40,8 @@ export function createInitialImportState(): ImportReviewState {
   };
 }
 
+export const AUTO_FILL_CONFIDENCE = 0.85;
+
 export function buildImportReviewRows(
   transactions: ParsedImportTransaction[],
   memoryEntries: ClassificationMemoryEntry[],
@@ -56,7 +58,7 @@ export function buildImportReviewRows(
   const transactionMemory = existingTransactions
     .map((transaction): ClassificationMemoryEntry | undefined => {
       const category = categoryById.get(transaction.categoryId);
-      if (!category || isUnclassifiedCategory(category.name)) {
+      if (!category) {
         return undefined;
       }
       const subcategory = category.subcategories.find(
@@ -70,7 +72,7 @@ export function buildImportReviewRows(
         description: transaction.description,
         beneficiary: transaction.beneficiary ?? transaction.description,
         classification: {
-          category: category.name,
+          category: isUnclassifiedCategory(category.name) ? "" : category.name,
           subcategory: subcategory?.name,
           normalizedBeneficiary: transaction.beneficiary,
           tags: [...transaction.tags],
@@ -83,7 +85,9 @@ export function buildImportReviewRows(
       };
     })
     .filter((entry): entry is ClassificationMemoryEntry => Boolean(entry));
-  const suggestionMemory = [...memoryEntries, ...transactionMemory];
+  const suggestionMemory = [...transactionMemory, ...memoryEntries].filter(
+    (entry) => entry.classification.category.trim(),
+  );
 
   return transactions.map((transaction) => {
     const duplicate = duplicateMatches.get(transaction.id);
@@ -113,7 +117,7 @@ export function buildImportReviewRows(
       draft,
       memoryWithoutCurrent,
       {
-        confidenceThreshold: existing ? 0.66 : 0.58,
+        confidenceThreshold: AUTO_FILL_CONFIDENCE,
       },
     );
     const candidateMatches = findClassificationCandidates(
@@ -121,7 +125,10 @@ export function buildImportReviewRows(
       transactionMemory.filter(
         (entry) => entry.id !== `transaction-${existing?.id ?? ""}`,
       ),
-      { limit: 50, minimumConfidence: 0.05 },
+      {
+        limit: Math.max(50, transactionMemory.length),
+        minimumConfidence: 0.05,
+      },
     ).map((candidate) => ({
       components: candidate.components,
       confidence: candidate.confidence,
@@ -436,17 +443,16 @@ export function findNextImportReviewRowId(
   rows: ReviewRow[],
   currentRowId: string,
 ): string | undefined {
-  const currentIndex = rows.findIndex((row) => row.id === currentRowId);
-  if (currentIndex < 0) {
-    return undefined;
-  }
+  const ordered = sortImportReviewRows(rows);
+  const currentIndex = ordered.findIndex((row) => row.id === currentRowId);
+  if (currentIndex < 0) return undefined;
   const isReviewable = (row: ReviewRow) =>
-    row.rowStatus === "pending_user_confirmation" ||
-    row.rowStatus === "no_change";
-  return (
-    rows.slice(currentIndex + 1).find(isReviewable) ??
-    rows.slice(0, currentIndex).find(isReviewable)
-  )?.id;
+    row.rowStatus === "pending_user_confirmation";
+  // The list is newest first; review proceeds upward, from oldest to newest.
+  return [
+    ...ordered.slice(0, currentIndex).reverse(),
+    ...ordered.slice(currentIndex + 1).reverse(),
+  ].find(isReviewable)?.id;
 }
 
 export function inferImportedBeneficiary(
@@ -621,5 +627,132 @@ function findCategoryByClassificationLabel(
     (category) =>
       normalizeUiSearch(category.name) === normalizedLabel ||
       normalizeUiSearch(category.id) === normalizedLabel,
+  );
+}
+
+/** Keep chronology stable; moving the selection never reorders the list. */
+export function sortImportReviewRows(rows: ReviewRow[]): ReviewRow[] {
+  return [...rows].sort(
+    (a, b) =>
+      (b.date ?? "").localeCompare(a.date ?? "") || a.id.localeCompare(b.id),
+  );
+}
+
+/** Refresh comparisons without discarding in-progress edits or confirmation history. */
+export function refreshImportComparisons(
+  state: ImportReviewState,
+  previousTransactions: BudgetTransaction[],
+  transactions: BudgetTransaction[],
+  previousCategories: CategoryDefinition[],
+  categories: CategoryDefinition[],
+): ImportReviewState {
+  if (!state.analysis || !state.rows.length) return state;
+  const rowsById = new Map(state.rows.map((row) => [row.id, row]));
+  const source = state.analysis.transactions.map((transaction) => ({
+    ...transaction,
+    accountId: rowsById.get(transaction.id)?.accountId ?? transaction.accountId,
+  }));
+  const oldRows = new Map(
+    buildImportReviewRows(
+      source,
+      state.memoryEntries,
+      previousTransactions,
+      previousCategories,
+    ).map((row) => [row.id, row]),
+  );
+  const freshRows = new Map(
+    buildImportReviewRows(
+      source,
+      state.memoryEntries,
+      transactions,
+      categories,
+    ).map((row) => [row.id, row]),
+  );
+  const equal = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  return {
+    ...state,
+    rows: state.rows.map((row) => {
+      if (
+        row.rowStatus === "confirmed_by_user" ||
+        row.rowStatus === "proposal_rejected"
+      )
+        return row;
+      const fresh = freshRows.get(row.id);
+      const old = oldRows.get(row.id);
+      if (!fresh || !old) return row;
+      const linked = transactions.find(
+        (transaction) => transaction.id === row.existingTransactionId,
+      );
+      const previousLinked = previousTransactions.find(
+        (transaction) => transaction.id === row.existingTransactionId,
+      );
+      const before = previousLinked
+        ? classificationFromBudgetTransaction(
+            previousLinked,
+            previousCategories,
+          )
+        : old.classification;
+      const after = linked
+        ? classificationFromBudgetTransaction(linked, categories)
+        : fresh.classification;
+      // Update only fields still equal to their original suggestion/source.
+      const classification = { ...row.classification };
+      for (const key of [
+        "category",
+        "subcategory",
+        "normalizedBeneficiary",
+        "tags",
+        "customFields",
+      ] as const) {
+        if (equal(row.classification[key], before[key]))
+          Object.assign(classification, { [key]: after[key] });
+      }
+      const description =
+        row.description === (previousLinked?.description ?? old.description)
+          ? (linked?.description ?? fresh.description)
+          : row.description;
+      const beneficiary =
+        row.beneficiary === (previousLinked?.beneficiary ?? old.beneficiary)
+          ? (linked?.beneficiary ?? fresh.beneficiary)
+          : row.beneficiary;
+      const missingLink = Boolean(row.existingTransactionId && !linked);
+      return {
+        ...row,
+        classification,
+        description,
+        beneficiary,
+        candidateMatches: fresh.candidateMatches,
+        suggestion: fresh.suggestion,
+        originalClassification: linked ? after : undefined,
+        originalDescription: linked?.description,
+        ...(missingLink
+          ? {
+              existingTransactionId: undefined,
+              importReviewKind: "new_transaction" as const,
+              rowStatus: "pending_user_confirmation" as const,
+              validationStatus: "pending_user_confirmation" as const,
+            }
+          : {}),
+      };
+    }),
+  };
+}
+
+export function hasPossibleDuplicate(row: ReviewRow): boolean {
+  return row.candidateMatches.some(
+    (candidate) =>
+      candidate.confidence >= 0.9 &&
+      candidate.components.some(
+        (part) => part.key === "account" && part.score === 1,
+      ) &&
+      candidate.components.some(
+        (part) => part.key === "amount" && part.score === 1,
+      ) &&
+      candidate.reasons.some(
+        (reason) =>
+          reason === "Même date d’opération" ||
+          reason.startsWith("Date proche ("),
+      ),
   );
 }

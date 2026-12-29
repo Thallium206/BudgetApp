@@ -113,7 +113,6 @@ export function OverviewView({
   availableOptions,
   categoryBalanceAlerts,
   categories,
-  excludeTransfers,
   highlightedDate,
   managementSummary,
   onAddTransaction,
@@ -128,7 +127,6 @@ export function OverviewView({
   onQuickCreateTag,
   onResetFilters,
   onToggleOnlyExpenses,
-  onToggleExcludeTransfers,
   onUpdateTransaction,
   onUpdateTransactions,
   onlyExpenses,
@@ -145,7 +143,6 @@ export function OverviewView({
   availableOptions: OverviewOptionScope;
   categoryBalanceAlerts: CategoryBalanceAlert[];
   categories: CategoryDefinition[];
-  excludeTransfers: boolean;
   highlightedDate?: string;
   managementSummary: MonthlyMonitoringSummary;
   onAddTransaction: (nextTransaction: BudgetTransaction) => void;
@@ -163,7 +160,6 @@ export function OverviewView({
   onQuickCreateTag: (name: string) => string | undefined;
   onResetFilters: () => void;
   onToggleOnlyExpenses: (nextValue: boolean) => void;
-  onToggleExcludeTransfers: (nextValue: boolean) => void;
   onUpdateTransaction: (nextTransaction: BudgetTransaction) => void;
   onUpdateTransactions: (nextTransactions: BudgetTransaction[]) => void;
   onlyExpenses: boolean;
@@ -238,17 +234,6 @@ export function OverviewView({
         </summary>
         <OverviewManagementPanel summary={managementSummary} />
       </details>
-
-      <div className="overview-control-strip">
-        <label className="toggle-line fancy-toggle">
-          <input
-            checked={excludeTransfers}
-            onChange={(event) => onToggleExcludeTransfers(event.target.checked)}
-            type="checkbox"
-          />
-          <span>Exclure les transferts des analyses</span>
-        </label>
-      </div>
 
       <OverviewFilterPanel
         availableOptions={availableOptions}

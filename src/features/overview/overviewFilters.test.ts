@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { CategoryDefinition } from "../../domain/budgetModel";
 import { enrichTransactions } from "../../domain/transactionFilters";
-import { filterAndSortOverviewLedgerTransactions } from "./overviewFilters";
+import {
+  createDefaultOverviewFilters,
+  filterOverviewTransactions,
+  filterAndSortOverviewLedgerTransactions,
+} from "./overviewFilters";
 
 const categories: CategoryDefinition[] = [
   {
@@ -47,4 +51,29 @@ describe("overview ledger search", () => {
 
     expect(result.map((transaction) => transaction.id)).toEqual(["target"]);
   });
+});
+
+it("désélectionne les transferts par défaut et permet de les réinclure via les catégories", () => {
+  const catalogue = [
+    ...categories,
+    { ...categories[0], id: "transfert", name: "Transfert" },
+  ];
+  const filters = createDefaultOverviewFilters(
+    new Date(2026, 11, 1),
+    catalogue,
+  );
+  const transaction = {
+    id: "transfer",
+    accountId: "Courant",
+    amountCents: -100,
+    categoryId: "transfert",
+    date: "2026-12-01",
+    description: "Épargne",
+    tags: [],
+  };
+  expect(filters.categoryIds).toEqual(["course"]);
+  expect(filterOverviewTransactions([transaction], filters)).toEqual([]);
+  expect(
+    filterOverviewTransactions([transaction], { ...filters, categoryIds: [] }),
+  ).toEqual([transaction]);
 });

@@ -5482,3 +5482,64 @@ summary:focus-visible,
   margin: 8px 0 0;
   line-height: 1.5;
 }
+
+/* Review state remains identifiable through text/icons as well as color. */
+.transaction-row.is-pending-new {
+  background: #edf4ff;
+  border-color: #9ab8e5;
+  border-left: 4px solid #477ac5;
+}
+.transaction-row.is-pending-new .transaction-meta {
+  color: #234f8c;
+}
+.transaction-row.is-confirmed {
+  border-left: 4px solid #168065;
+}
+.transaction-description svg {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.existing-match-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 12px;
+}
+.existing-match-date input {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.transaction-row.is-possible-duplicate {
+  background: #fff4df;
+  border-color: #dea84c;
+  border-left: 4px solid #bd7413;
+}
+.transaction-row.is-possible-duplicate .transaction-meta {
+  color: #754806;
+}
+
+/* Stack the editor and comparisons based on their actual available width. */
+.review-panel {
+  container-type: inline-size;
+  min-width: 0;
+}
+.review-panel-columns {
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+}
+@container (max-width: 880px) {
+  .review-panel-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-edit-column {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .review-insight-column {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}

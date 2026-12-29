@@ -393,10 +393,25 @@ function scoreCandidate(
     reasons.unshift("Montant et date identiques — correspondance très forte");
   }
   const exactAmountAndDateFloor = accountScore === 1 ? 0.97 : 0.92;
+  const nearDateIdentityMatch =
+    accountScore === 1 &&
+    amountScoreValue === 1 &&
+    dateFrequency?.score === 0.96 &&
+    (beneficiaryScoreValue >= 0.95 ||
+      descriptionScoreValue >= 0.85 ||
+      referenceScoreValue === 1);
+  if (nearDateIdentityMatch) {
+    reasons.unshift(
+      "Doublon possible : même montant, identité similaire et date à deux jours près",
+    );
+  }
   const confidence = clamp(
     hasExactAmountAndDate
       ? Math.max(baseConfidence + confirmationBoost, exactAmountAndDateFloor)
-      : baseConfidence + confirmationBoost,
+      : Math.max(
+          baseConfidence + confirmationBoost,
+          nearDateIdentityMatch ? 0.96 : 0,
+        ),
     0,
     0.99,
   );
@@ -669,6 +684,17 @@ function dateFrequencyScore(
 
   if (draftDate === entryDate) {
     return { reason: "Même date d’opération", score: 1 };
+  }
+  const nearbyDays =
+    Math.abs(
+      Date.UTC(draftParts.year, draftParts.month - 1, draftParts.day) -
+        Date.UTC(entryParts.year, entryParts.month - 1, entryParts.day),
+    ) / 86_400_000;
+  if (nearbyDays <= 2) {
+    return {
+      reason: `Date proche (écart de ${nearbyDays} jour${nearbyDays > 1 ? "s" : ""})`,
+      score: 0.96,
+    };
   }
   if (
     draftParts.year !== entryParts.year &&

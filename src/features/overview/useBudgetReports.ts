@@ -44,13 +44,12 @@ interface BudgetReportOptions {
   overviewOnlyExpenses: boolean;
   overviewTransactionSearch: string;
   overviewTransactionSort: TransactionSort;
-  excludeTransfers: boolean;
   monitoringOptions: MonitoringOptions;
   tagReminderFrequencies: Record<string, ReminderFrequency>;
 }
 
 /**
- * Analyses follow the overview filters and transfer preference. The ledger also
+ * Analyses follow the overview category filters. The ledger also
  * applies its own search, expense toggle and sort; those never alter analyses.
  * Account balances retain full history, including transfers and initial balances.
  */
@@ -64,7 +63,6 @@ export function useBudgetReports({
   overviewOnlyExpenses,
   overviewTransactionSearch,
   overviewTransactionSort,
-  excludeTransfers,
   monitoringOptions,
   tagReminderFrequencies,
 }: BudgetReportOptions) {
@@ -93,15 +91,7 @@ export function useBudgetReports({
     () => filterOverviewTransactions(budgetTransactions, overviewFilters),
     [budgetTransactions, overviewFilters],
   );
-  const graphAnalysisTransactions = useMemo(
-    () =>
-      excludeTransfers
-        ? overviewTransactions.filter(
-            (transaction) => transaction.categoryId !== "transfert",
-          )
-        : overviewTransactions,
-    [excludeTransfers, overviewTransactions],
-  );
+  const graphAnalysisTransactions = overviewTransactions;
   const graphSelectedAccountIds = useMemo(() => {
     if (isNoFilterSelection(overviewFilters.accountIds)) {
       return overviewFilters.accountIds;
@@ -163,9 +153,9 @@ export function useBudgetReports({
   const graphCategoryReport = useMemo(
     () =>
       buildExpenseReport(overviewTransactions, categories, {
-        excludeTransferCategoryIds: excludeTransfers ? ["transfert"] : [],
+        excludeTransferCategoryIds: [],
       }),
-    [categories, excludeTransfers, overviewTransactions],
+    [categories, overviewTransactions],
   );
   const monitoringTransactions = useMemo(
     () =>
@@ -243,7 +233,7 @@ export function useBudgetReports({
       buildMonthlyMonitoringSummary(monitoringTransactions, categories, {
         allTransactions: budgetTransactions,
         availableMonthKeys: availableMonths,
-        excludeCategoryIds: excludeTransfers ? ["transfert"] : [],
+        excludeCategoryIds: [],
         initialAccountBalances,
         monitoringOptions,
         selectedAccountIds: hasNarrowFilterSelection(overviewFilters.accountIds)
@@ -258,7 +248,6 @@ export function useBudgetReports({
       availableMonths,
       budgetTransactions,
       categories,
-      excludeTransfers,
       initialAccountBalances,
       monitoringOptions,
       overviewFilters.accountIds,

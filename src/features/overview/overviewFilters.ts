@@ -377,14 +377,22 @@ export function buildOverviewOptionScope(
 
 export function createDefaultOverviewFilters(
   referenceDate = new Date(),
+  categories?: CategoryDefinition[],
 ): OverviewFilters {
+  const defaultCategoryIds = categories
+    ?.filter((category) => category.id !== "transfert")
+    .map((category) => category.id);
   return {
     yearKeys: [String(referenceDate.getFullYear())],
     monthKeys: [
       `${referenceDate.getFullYear()}-${String(referenceDate.getMonth() + 1).padStart(2, "0")}`,
     ],
     accountIds: [],
-    categoryIds: [],
+    categoryIds: defaultCategoryIds
+      ? defaultCategoryIds.length
+        ? defaultCategoryIds
+        : [FILTER_NONE_VALUE]
+      : [],
     subcategoryKeys: [],
     tags: [],
   };

@@ -2,6 +2,7 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildImportReviewRows } from "./importReviewModel";
 import { ImportReviewView } from "./ImportReviewView";
 
 type Props = ComponentProps<typeof ImportReviewView>;
@@ -99,7 +100,9 @@ describe("ImportReviewView — clôture de l’import", () => {
 
     expect(confirm).toHaveBeenCalledOnce();
     expect(confirm).toHaveBeenCalledWith(
-      expect.stringContaining("transactions déjà enregistrées seront conservées"),
+      expect.stringContaining(
+        "transactions déjà enregistrées seront conservées",
+      ),
     );
     expect(props.onApplyImport).not.toHaveBeenCalled();
     expect(props.onConfirmAll).not.toHaveBeenCalled();
@@ -130,5 +133,78 @@ describe("ImportReviewView — clôture de l’import", () => {
 
     expect(confirm).not.toHaveBeenCalled();
     expect(props.onApplyImport).toHaveBeenCalledExactlyOnceWith("merge");
+  });
+  it("parcourt tout l’historique du compte, filtre par date et distingue les confirmations", () => {
+    const props = makeProps(1);
+    props.categories = [
+      {
+        id: "food",
+        name: "Courses",
+        archived: false,
+        color: "#123456",
+        subcategories: [],
+      },
+    ];
+    props.existingTransactions = Array.from({ length: 60 }, (_, i) => ({
+      id: `saved-${i}`,
+      accountId: "Courant",
+      amountCents: -1234,
+      categoryId: "food",
+      date: "2026-12-31",
+      description: `Commerce ${i}`,
+      tags: [],
+    }));
+    props.existingTransactions.push({
+      ...props.existingTransactions[0],
+      id: "other-account",
+      accountId: "Épargne",
+      description: "Autre compte",
+    });
+    const row = buildImportReviewRows(
+      [
+        {
+          ...props.existingTransactions[0],
+          id: "import",
+          date: "2027-01-02",
+          source: "test",
+          sourcePeriodIndex: 0,
+          sourcePeriodKey: "2027-01",
+          sourcePeriodLabel: "Janvier",
+          sourceRowNumber: 1,
+          sourceSheet: "CSV",
+        },
+      ],
+      [],
+      props.existingTransactions,
+      props.categories,
+    )[0];
+    props.selectedRow = row;
+    props.importState.rows = [
+      row,
+      { ...row, id: "confirmed", rowStatus: "confirmed_by_user" },
+    ];
+    act(() => root.render(<ImportReviewView {...props} />));
+    act(() => button("Historique du compte").click());
+    expect(container.querySelectorAll(".existing-match-card")).toHaveLength(50);
+    expect(
+      container.querySelector(".existing-match-list")?.textContent,
+    ).not.toContain("Autre compte");
+    act(() => button("Afficher les suivantes (50 / 60)").click());
+    expect(container.querySelectorAll(".existing-match-card")).toHaveLength(60);
+    expect(
+      container.querySelector(".transaction-row.is-confirmed svg"),
+    ).not.toBeNull();
+    const input =
+      container.querySelector<HTMLInputElement>('input[type="date"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "2026-12-30");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelectorAll(".existing-match-card")).toHaveLength(0);
+    act(() => button("Effacer la date").click());
+    expect(container.querySelectorAll(".existing-match-card")).toHaveLength(50);
   });
 });

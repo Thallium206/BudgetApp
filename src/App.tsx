@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { AppFrame, type AppView } from "./app/AppFrame";
 import { ConfirmNavigation } from "./app/ConfirmNavigation";
 import { deriveInitialAccountBalances } from "./domain/accountBalances";
@@ -48,6 +48,8 @@ import {
 import {
   buildConfirmedImportTransaction,
   buildImportReviewRows,
+  refreshImportComparisons,
+  hasPossibleDuplicate,
   classificationFromBudgetTransaction,
   cloneBudgetTransaction,
   cloneClassificationMemoryEntry,
@@ -210,10 +212,12 @@ export function App() {
     setActiveView("overview");
     setLedgerScrollRequest((request) => request + 1);
   }
-  const [excludeTransfers, setExcludeTransfers] = useState(true);
   const [overviewFilters, setOverviewFilters] = useState<OverviewFilters>(
     () => {
-      const filters = createDefaultOverviewFilters();
+      const filters = createDefaultOverviewFilters(
+        new Date(),
+        loadCategoryCatalog(demoCategories),
+      );
       const months = getAvailableMonths(loadBudgetTransactions());
       if (months.length && !months.includes(filters.monthKeys[0])) {
         filters.monthKeys = [months[0]];
@@ -256,6 +260,31 @@ export function App() {
   const [importState, setImportState] = useState<ImportReviewState>(
     createInitialImportState,
   );
+  const previousImportSources = useRef({
+    transactions: budgetTransactions,
+    categories,
+  });
+  useEffect(() => {
+    const previous = previousImportSources.current;
+    previousImportSources.current = {
+      transactions: budgetTransactions,
+      categories,
+    };
+    if (
+      previous.transactions === budgetTransactions &&
+      previous.categories === categories
+    )
+      return;
+    setImportState((state) =>
+      refreshImportComparisons(
+        state,
+        previous.transactions,
+        budgetTransactions,
+        previous.categories,
+        categories,
+      ),
+    );
+  }, [budgetTransactions, categories]);
   const [selectedImportId, setSelectedImportId] = useState("");
   const [selectedCategoryId, setSelectedCategoryId] = useState(
     demoCategories[0]?.id ?? "",
@@ -307,7 +336,6 @@ export function App() {
     overviewOnlyExpenses,
     overviewTransactionSearch,
     overviewTransactionSort,
-    excludeTransfers,
     monitoringOptions,
     tagReminderFrequencies,
   });
@@ -361,7 +389,9 @@ export function App() {
   ).length;
   const analyzedDuplicateCount = importState.analysis
     ? importState.rows.filter(
-        (row) => row.importReviewKind !== "new_transaction",
+        (row) =>
+          row.importReviewKind !== "new_transaction" ||
+          hasPossibleDuplicate(row),
       ).length
     : 0;
 
@@ -1006,11 +1036,7 @@ export function App() {
           action: "created",
           transactionId: persistedTransaction.id,
         };
-    const rowsAfterCurrent = importState.rows.slice(currentIndex + 1);
-    const rowsBeforeCurrent = importState.rows.slice(0, currentIndex);
-    const nextPendingRow = [...rowsAfterCurrent, ...rowsBeforeCurrent].find(
-      (row) => row.rowStatus === "pending_user_confirmation",
-    );
+    const nextPendingRowId = findNextImportReviewRowId(importState.rows, id);
 
     setImportState((state) => {
       const rowToConfirm = state.rows.find((row) => row.id === id);
@@ -1075,7 +1101,7 @@ export function App() {
           )
         : [persistedTransaction, ...currentTransactions],
     );
-    setSelectedImportId(nextPendingRow?.id ?? id);
+    setSelectedImportId(nextPendingRowId ?? id);
   }
 
   function undoImportConfirmation(id: string) {
@@ -1711,7 +1737,9 @@ export function App() {
         validatedAccountIds: [],
       }));
       setSelectedCategoryId(bundle.categories[0]?.id ?? "");
-      setOverviewFilters(createDefaultOverviewFilters());
+      setOverviewFilters(
+        createDefaultOverviewFilters(new Date(), bundle.categories),
+      );
       setDataTransferMessage("Backup privé restauré.");
     } catch {
       setDataTransferMessage("Import impossible : fichier BudgetApp invalide.");
@@ -2257,7 +2285,6 @@ export function App() {
             availableOptions={overviewOptionScope}
             categoryBalanceAlerts={overviewCategoryBalanceAlerts}
             categories={categories}
-            excludeTransfers={excludeTransfers}
             highlightedDate={lockedGraphDate}
             managementSummary={managementSummary}
             onAddTransaction={addBudgetTransaction}
@@ -2271,13 +2298,14 @@ export function App() {
             onQuickCreateSubcategory={createSubcategoryFromOverview}
             onQuickCreateTag={createTagFromImport}
             onResetFilters={() => {
-              setOverviewFilters(createDefaultOverviewFilters());
+              setOverviewFilters(
+                createDefaultOverviewFilters(new Date(), categories),
+              );
               setOverviewTransactionSearch("");
               setOverviewOnlyExpenses(false);
               setLockedGraphDate(undefined);
             }}
             onToggleOnlyExpenses={setOverviewOnlyExpenses}
-            onToggleExcludeTransfers={setExcludeTransfers}
             onUpdateTransaction={updateBudgetTransaction}
             onUpdateTransactions={updateBudgetTransactions}
             onlyExpenses={overviewOnlyExpenses}
@@ -2295,7 +2323,6 @@ export function App() {
         {activeView === "graphs" ? (
           <GraphsView
             customCategorySummaries={graphCustomCategorySummaries}
-            excludeTransfers={excludeTransfers}
             filterPanel={
               <OverviewFilterPanel
                 availableOptions={overviewOptionScope}
@@ -2304,7 +2331,9 @@ export function App() {
                 headingTitle="Périmètre commun"
                 onChangeFilters={setOverviewFilters}
                 onResetFilters={() =>
-                  setOverviewFilters(createDefaultOverviewFilters())
+                  setOverviewFilters(
+                    createDefaultOverviewFilters(new Date(), categories),
+                  )
                 }
                 report={graphCategoryReport}
               />
@@ -2312,7 +2341,6 @@ export function App() {
             graphReport={graphReport}
             lockedDate={lockedGraphDate}
             onChangeLockedDate={setLockedGraphDate}
-            onToggleExcludeTransfers={setExcludeTransfers}
           />
         ) : null}
 

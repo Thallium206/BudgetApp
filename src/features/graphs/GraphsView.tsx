@@ -42,34 +42,19 @@ import {
 
 export function GraphsView({
   customCategorySummaries,
-  excludeTransfers,
   filterPanel,
   graphReport,
   lockedDate,
   onChangeLockedDate,
-  onToggleExcludeTransfers,
 }: {
   customCategorySummaries: CustomCategorySummary[];
-  excludeTransfers: boolean;
   filterPanel: ReactNode;
   graphReport: BudgetGraphReport;
   lockedDate?: string;
   onChangeLockedDate: (date: string | undefined) => void;
-  onToggleExcludeTransfers: (nextValue: boolean) => void;
 }) {
   return (
     <section className="view-stack graphs-view">
-      <div className="overview-control-strip">
-        <label className="toggle-line fancy-toggle">
-          <input
-            checked={excludeTransfers}
-            onChange={(event) => onToggleExcludeTransfers(event.target.checked)}
-            type="checkbox"
-          />
-          <span>Exclure les transferts des analyses par catégorie</span>
-        </label>
-      </div>
-
       {filterPanel}
 
       <div className="graph-metric-grid">

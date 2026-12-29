@@ -1,3 +1,9 @@
+import { matchesImportSearch } from "./importComparison";
+import {
+  AUTO_FILL_CONFIDENCE,
+  hasPossibleDuplicate,
+  sortImportReviewRows,
+} from "./importReviewModel";
 import {
   CalendarDays,
   Check,
@@ -23,10 +29,7 @@ import type {
   CategoryCustomFieldDefinition,
   CategoryDefinition,
 } from "../../domain/budgetModel";
-import {
-  buildAmountSearchTerms,
-  normalizeSearchText,
-} from "../../domain/textNormalization";
+import { normalizeSearchText } from "../../domain/textNormalization";
 import type {
   CsvColumnMapping,
   CsvImportInspection,
@@ -152,6 +155,11 @@ export function ImportReviewView({
   userDataFilePath: string | undefined;
 }) {
   const [isResetMemoryOpen, setIsResetMemoryOpen] = useState(false);
+  useEffect(() => {
+    document
+      .querySelector<HTMLElement>(".transaction-list .is-selected")
+      ?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [selectedRow?.id]);
   const totalConfirmationCount = importState.memoryEntries.reduce(
     (sum, entry) => sum + entry.confirmationCount,
     0,
@@ -454,9 +462,9 @@ export function ImportReviewView({
       <section className={`workspace ${selectedRow ? "" : "is-empty"}`}>
         <div className="transaction-list" aria-label="Transactions importées">
           {importState.rows.length > 0 ? (
-            importState.rows.map((row) => (
+            sortImportReviewRows(importState.rows).map((row) => (
               <button
-                className={`transaction-row ${selectedRow?.id === row.id ? "is-selected" : ""} ${
+                className={`transaction-row ${row.rowStatus === "pending_user_confirmation" && row.importReviewKind === "new_transaction" ? (hasPossibleDuplicate(row) ? "is-possible-duplicate" : "is-pending-new") : ""} ${selectedRow?.id === row.id ? "is-selected" : ""} ${
                   row.rowStatus === "confirmed_by_user" ? "is-confirmed" : ""
                 } ${
                   row.rowStatus === "proposal_rejected" ? "is-ignored" : ""
@@ -476,13 +484,19 @@ export function ImportReviewView({
               >
                 <span className="transaction-main">
                   <span className="transaction-description">
+                    {row.rowStatus === "confirmed_by_user" ? (
+                      <Check aria-label="Enregistrée" size={15} />
+                    ) : null}
                     {row.description}
                   </span>
                   <span className="transaction-meta">
                     {formatDate(row.date)} · {row.accountId} ·{" "}
                     {row.importReviewKind !== "new_transaction"
                       ? `Déjà présente · ${statusLabel(row.rowStatus)}`
-                      : statusLabel(row.rowStatus)}
+                      : row.rowStatus === "pending_user_confirmation" &&
+                          hasPossibleDuplicate(row)
+                        ? "Doublon possible · à vérifier"
+                        : statusLabel(row.rowStatus)}
                   </span>
                 </span>
                 <span
@@ -1180,10 +1194,25 @@ function ReviewPanel({
     "suggestions" | "all"
   >("suggestions");
   const [minimumConfidencePercent, setMinimumConfidencePercent] = useState(25);
+  const [accountOnly, setAccountOnly] = useState(true);
+  const [comparisonLimit, setComparisonLimit] = useState(50);
+  const [comparisonDate, setComparisonDate] = useState("");
+  useEffect(() => {
+    setComparisonLimit(50);
+  }, [
+    existingTransactionSearch,
+    existingMatchTab,
+    accountOnly,
+    minimumConfidencePercent,
+    comparisonDate,
+    row.id,
+  ]);
   useEffect(() => {
     setExistingTransactionSearch("");
     setExistingMatchTab("suggestions");
     setMinimumConfidencePercent(25);
+    setAccountOnly(true);
+    setComparisonDate("");
   }, [row.id]);
   const confidencePercent = row.suggestion
     ? Math.round(row.suggestion.confidence * 100)
@@ -1295,35 +1324,21 @@ function ReviewPanel({
       )
       .map((candidate) => candidate.existingTransactionId),
   );
-  const comparisonTransactions = existingTransactions
+  const matchingTransactions = existingTransactions
+    .filter(
+      (transaction) => !accountOnly || transaction.accountId === row.accountId,
+    )
+    .filter(
+      (transaction) => !comparisonDate || transaction.date === comparisonDate,
+    )
     .filter((transaction) =>
       existingMatchTab === "all"
         ? true
         : suggestedTransactionIds.has(transaction.id),
     )
-    .filter((transaction) => {
-      if (!normalizedExistingSearch) {
-        return true;
-      }
-      const classification = classificationFromBudgetTransaction(
-        transaction,
-        categories,
-      );
-      return normalizeSearch(
-        [
-          transaction.date,
-          transaction.description,
-          transaction.beneficiary,
-          buildAmountSearchTerms(transaction.amountCents),
-          transaction.accountId,
-          classification.category,
-          classification.subcategory,
-          ...transaction.tags,
-        ]
-          .filter((value) => value !== undefined)
-          .join(" "),
-      ).includes(normalizedExistingSearch);
-    })
+    .filter((transaction) =>
+      matchesImportSearch(transaction, existingTransactionSearch, categories),
+    )
     .sort((left, right) => {
       if (existingMatchTab === "suggestions") {
         return (
@@ -1336,8 +1351,8 @@ function ReviewPanel({
         right.date.localeCompare(left.date) ||
         right.id.localeCompare(left.id, "fr-BE")
       );
-    })
-    .slice(0, 50);
+    });
+  const comparisonTransactions = matchingTransactions.slice(0, comparisonLimit);
   const customFields = selectedCategory?.customFields ?? [];
   const missingRequiredCustomFieldCount = customFields.filter(
     (field) =>
@@ -1537,6 +1552,11 @@ function ReviewPanel({
                 <span>confiance</span>
               </div>
               <div className="suggestion-details">
+                <p>
+                  Champs préremplis automatiquement à partir de{" "}
+                  {Math.round(AUTO_FILL_CONFIDENCE * 100)} % de confiance.
+                  Vérifie-les avant de confirmer.
+                </p>
                 <ul>
                   {row.suggestion.reasons.map((reason) => (
                     <li key={reason}>{reason}</li>
@@ -1645,7 +1665,7 @@ function ReviewPanel({
               </div>
               <span>
                 {formatCount(
-                  comparisonTransactions.length,
+                  matchingTransactions.length,
                   existingMatchTab === "suggestions" ? "candidate" : "résultat",
                 )}
               </span>
@@ -1673,7 +1693,7 @@ function ReviewPanel({
                 role="tab"
                 type="button"
               >
-                Toutes les transactions
+                Historique du compte
               </button>
             </div>
             {existingMatchTab === "suggestions" ? (
@@ -1699,11 +1719,36 @@ function ReviewPanel({
               </label>
             ) : (
               <p className="existing-match-help">
-                Les 50 transactions les plus récentes sont affichées. La
-                recherche parcourt tout l’historique pour retrouver la
-                transaction exacte.
+                Toutes les opérations du compte {row.accountId}, des plus
+                récentes aux plus anciennes. La recherche parcourt tout
+                l’historique.
               </p>
             )}
+            <label className="toggle-line">
+              <input
+                type="checkbox"
+                checked={accountOnly}
+                onChange={(event) => setAccountOnly(event.target.checked)}
+              />
+              Compte {row.accountId} uniquement
+            </label>
+            <label className="existing-match-date">
+              Date de l’opération
+              <input
+                type="date"
+                value={comparisonDate}
+                onChange={(event) => setComparisonDate(event.target.value)}
+              />
+              {comparisonDate ? (
+                <button
+                  className="compact-button"
+                  type="button"
+                  onClick={() => setComparisonDate("")}
+                >
+                  Effacer la date
+                </button>
+              ) : null}
+            </label>
             <label className="existing-match-search">
               {existingMatchTab === "all"
                 ? "Rechercher dans toutes les transactions"
@@ -1714,7 +1759,7 @@ function ReviewPanel({
                   onChange={(event) =>
                     setExistingTransactionSearch(event.target.value)
                   }
-                  placeholder="Description, bénéficiaire, montant, date, catégorie…"
+                  placeholder="Date (31/12/2026), libellé, montant, catégorie…"
                   value={existingTransactionSearch}
                 />
               </span>
@@ -1725,7 +1770,9 @@ function ReviewPanel({
               <p className="existing-match-help">
                 {primaryCandidateIsSuggestionSource
                   ? "La transaction mise en évidence est celle utilisée pour préremplir les champs proposés."
-                  : "La transaction mise en évidence a le meilleur score de comparaison disponible. La suggestion appliquée provient de l’historique appris."}
+                  : row.suggestion
+                    ? "La transaction mise en évidence a le meilleur score de comparaison disponible. La suggestion appliquée provient de l’historique appris."
+                    : "La transaction mise en évidence a le meilleur score disponible. Le seuil de préremplissage n’est pas atteint."}
               </p>
             ) : null}
             <div className="existing-match-list">
@@ -1874,11 +1921,21 @@ function ReviewPanel({
                   {normalizedExistingSearch
                     ? "Aucune transaction existante ne correspond à cette recherche."
                     : existingMatchTab === "suggestions"
-                      ? "Aucun candidat à ce seuil. Baisse-le ou ouvre l’onglet Toutes les transactions."
+                      ? "Aucun candidat à ce seuil. Baisse-le ou ouvre l’onglet Historique du compte."
                       : "Aucune transaction disponible dans l’historique."}
                 </p>
               )}
             </div>
+            {matchingTransactions.length > comparisonTransactions.length ? (
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => setComparisonLimit((limit) => limit + 50)}
+              >
+                Afficher les suivantes ({comparisonTransactions.length} /{" "}
+                {matchingTransactions.length})
+              </button>
+            ) : null}
           </section>
         </aside>
 
