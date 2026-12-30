@@ -5543,3 +5543,47 @@ summary:focus-visible,
     grid-row: 2;
   }
 }
+
+.learning-suggestions {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+}
+.learning-suggestions p {
+  color: var(--muted);
+  line-height: 1.5;
+  font-size: 0.88rem;
+}
+.learning-suggestions summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 10px;
+}
+.learning-choices {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.learning-choices button {
+  display: grid;
+  text-align: left;
+  gap: 3px;
+}
+.learning-choices small {
+  font-weight: 400;
+}
+.learning-metrics {
+  display: grid;
+  gap: 10px;
+}
+.learning-metrics div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.learning-metrics dd {
+  margin: 0;
+  font-weight: 700;
+}

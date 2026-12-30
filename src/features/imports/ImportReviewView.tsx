@@ -1,3 +1,4 @@
+import { LearningSuggestions } from "./LearningSuggestions";
 import { matchesImportSearch } from "./importComparison";
 import {
   AUTO_FILL_CONFIDENCE,
@@ -1426,6 +1427,16 @@ function ReviewPanel({
 
       <div className="review-panel-columns">
         <aside className="review-insight-column">
+          <LearningSuggestions
+            row={row}
+            categories={categories}
+            onApply={onChange}
+            disabled={
+              isConfirmed ||
+              isIgnored ||
+              row.importReviewKind === "existing_unchanged"
+            }
+          />
           {isExistingTransaction ? (
             <div className="existing-transaction-notice" role="status">
               <CircleAlert aria-hidden="true" size={20} />

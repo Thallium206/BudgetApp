@@ -134,7 +134,26 @@ describe("ImportReviewView — clôture de l’import", () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(props.onApplyImport).toHaveBeenCalledExactlyOnceWith("merge");
   });
-  it("parcourt tout l’historique du compte, filtre par date et distingue les confirmations", () => {
+  it("parcourt tout l’historique du compte, filtre par date et distingue les confirmations", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue({
+          ok: true,
+          json: async () => ({
+            status: {
+              mode: "evaluation",
+              training: false,
+              stale: false,
+              examples: 0,
+              evaluation: { available: false },
+            },
+            categories: [],
+            beneficiaries: [],
+          }),
+        }),
+    );
     const props = makeProps(1);
     props.categories = [
       {
@@ -183,7 +202,7 @@ describe("ImportReviewView — clôture de l’import", () => {
       row,
       { ...row, id: "confirmed", rowStatus: "confirmed_by_user" },
     ];
-    act(() => root.render(<ImportReviewView {...props} />));
+    await act(async () => root.render(<ImportReviewView {...props} />));
     act(() => button("Historique du compte").click());
     expect(container.querySelectorAll(".existing-match-card")).toHaveLength(50);
     expect(

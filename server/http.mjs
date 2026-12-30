@@ -39,7 +39,7 @@ async function body(req) {
   }
 }
 
-export function createBudgetServer(database, config) {
+export function createBudgetServer(database, config, learning) {
   return createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -95,6 +95,32 @@ export function createBudgetServer(database, config) {
         )
           return send(res, 403, { error: "Origine non autorisée." });
       }
+      if (url.pathname === "/api/learning" && req.method === "GET") {
+        return send(res, 200, learning?.status() ?? { mode: "unavailable" });
+      }
+      if (url.pathname === "/api/learning/predict" && req.method === "PUT") {
+        const input = await body(req);
+        if (
+          !input ||
+          typeof input.description !== "string" ||
+          input.description.length > 2000 ||
+          typeof input.accountId !== "string" ||
+          input.accountId.length > 200 ||
+          !Number.isSafeInteger(input.amountCents)
+        )
+          return send(res, 400, { error: "Transaction à analyser invalide." });
+        if (!learning)
+          return send(res, 503, { error: "Apprentissage indisponible." });
+        return send(
+          res,
+          200,
+          learning.predict({
+            description: input.description,
+            accountId: input.accountId,
+            amountCents: input.amountCents,
+          }),
+        );
+      }
       if (url.pathname === "/api/budget" && req.method === "GET")
         return send(res, 200, database.read());
       if (url.pathname === "/api/notes" && req.method === "GET")
@@ -119,6 +145,7 @@ export function createBudgetServer(database, config) {
         const input = await body(req);
         try {
           const revision = database.save(input.bundle, input.revision);
+          learning?.schedule();
           return send(res, 200, { revision });
         } catch (error) {
           if (error instanceof RevisionConflict)
