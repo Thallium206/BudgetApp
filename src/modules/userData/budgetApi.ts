@@ -37,6 +37,8 @@ export const subscribeSync = (listener: () => void) => {
 };
 export const getSyncSnapshot = () => snapshot;
 export const currentBudget = () => bundle;
+export const matchesSavedBudget = (value: UserDataBundle) =>
+  content(value) === savedContent;
 export function getRecoveryDraft(): string | null {
   return (
     getRecoveryDrafts().find((draft) => draft.key === recoveryKey)?.json ??

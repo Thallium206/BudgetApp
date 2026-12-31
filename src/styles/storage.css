@@ -19,6 +19,39 @@
   background: #fff0d5;
   color: #623b00;
 }
+.storage-tools {
+  margin-left: auto;
+  max-width: 100%;
+}
+.storage-tools summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.storage-tools[open] {
+  flex-basis: 100%;
+}
+.storage-tools-content {
+  max-width: 840px;
+  padding: 12px 0;
+  line-height: 1.5;
+}
+.storage-recoveries {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.storage-recoveries li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line, #dce3dd);
+}
+.storage-recoveries span {
+  display: block;
+}
 .startup-screen {
   max-width: 640px;
   margin: 12vh auto;
